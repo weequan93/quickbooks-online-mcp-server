@@ -34,4 +34,4 @@ export async function updateQuickbooksBill(bill: any): Promise<ToolResponse<any>
       error: formatError(error),
     };
   }
-} 
+}

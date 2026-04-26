@@ -191,6 +191,7 @@ export const mockQuickBooksInstance = {
   updateAttachable: jest.fn(),
   deleteAttachable: jest.fn(),
   findAttachables: jest.fn(),
+  upload: jest.fn(),
 
   // Report methods
   reportBalanceSheet: jest.fn(),

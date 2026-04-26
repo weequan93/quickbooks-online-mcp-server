@@ -6,12 +6,23 @@ const toolName = "create_item";
 const toolDescription = "Create an item in QuickBooks Online.";
 
 const toolSchema = z.object({
-  name: z.string().min(1),
-  type: z.string().min(1),
-  income_account_ref: z.string().min(1),
-  expense_account_ref: z.string().optional(),
-  unit_price: z.number().optional(),
-  description: z.string().optional(),
+  item: z.record(z.any()).optional().describe("Raw QuickBooks item object"),
+  name: z.string().optional().describe("Item name"),
+  type: z.string().optional().describe("Item type, usually Service for bookkeeping"),
+  income_account_ref: z.string().optional().describe("Income account ID"),
+  expense_account_ref: z.string().optional().describe("Expense account ID"),
+  unit_price: z.number().optional().describe("Unit price"),
+  description: z.string().optional().describe("Description"),
+  sku: z.string().optional().describe("SKU"),
+  active: z.boolean().optional().describe("Whether the item is active"),
+}).superRefine((data, ctx) => {
+  if (!data.item && !data.name) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "item or name is required",
+      path: ["name"],
+    });
+  }
 });
 
 const toolHandler = async ({ params }: any) => {
@@ -32,4 +43,4 @@ export const CreateItemTool: ToolDefinition<typeof toolSchema> = {
   description: toolDescription,
   schema: toolSchema,
   handler: toolHandler,
-}; 
+};

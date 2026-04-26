@@ -39,7 +39,7 @@ declare module 'node-quickbooks' {
     }, callback: (err: any, bills: any) => void): void;
     createBill(bill: object, callback: (err: any, bill: any) => void): void;
     updateBill(bill: object, callback: (err: any, bill: any) => void): void;
-    deleteBill(bill: object, callback: (err: any, bill: any) => void): void;
+    deleteBill(idOrEntity: any, callback: (err: any, bill: any) => void): void;
     getBill(id: string, callback: (err: any, bill: any) => void): void;
     findVendors(options: {
       fetchAll?: boolean;
@@ -86,5 +86,6 @@ declare module 'node-quickbooks' {
     deletePurchase(idOrEntity: any, callback: (err: any, response: any) => void): void;
 
     // You can add more methods as needed
+    upload(filename: string, contentType: string, stream: any, entityType?: string, entityId?: string, callback?: (err: any, attachable: any) => void): void;
   }
 }

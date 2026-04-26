@@ -4,11 +4,11 @@ import { z } from "zod";
 
 // Define the tool metadata
 const toolName = "update_bill_payment";
-const toolDescription = "Update a bill payment in QuickBooks Online.";
+const toolDescription = "Update a bill payment in QuickBooks Online. Prefer a structured object; JSON strings are parsed for recovery.";
 
 // Define the expected input schema for updating a bill payment
 const toolSchema = z.object({
-  billPayment: z.any(),
+  billPayment: z.union([z.record(z.any()), z.string().min(1)]),
 });
 
 type ToolParams = z.infer<typeof toolSchema>;
@@ -38,4 +38,4 @@ export const UpdateBillPaymentTool: ToolDefinition<typeof toolSchema> = {
   description: toolDescription,
   schema: toolSchema,
   handler: toolHandler,
-}; 
+};

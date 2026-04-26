@@ -2,32 +2,18 @@ import { updateQuickbooksBill } from "../handlers/update-quickbooks-bill.handler
 import { ToolDefinition } from "../types/tool-definition.js";
 import { z } from "zod";
 
-const toolName = "update-bill";
-const toolDescription = "Update a bill in QuickBooks Online.";
+const toolName = "update_bill";
+const toolDescription = "Update a bill in QuickBooks Online with a raw QBO Bill payload.";
 const toolSchema = z.object({
   bill: z.object({
     Id: z.string(),
-    Line: z.array(z.object({
-      Amount: z.number(),
-      DetailType: z.string(),
-      Description: z.string(),
-      AccountRef: z.object({
-        value: z.string(),
-        name: z.string().optional(),
-      }),
-    })),
-    VendorRef: z.object({
-      value: z.string(),
-      name: z.string().optional(),
-    }),
-    DueDate: z.string(),
-    Balance: z.number(),
-    TotalAmt: z.number(),
-  }),
+    SyncToken: z.string(),
+    sparse: z.boolean().optional(),
+  }).passthrough().describe("Raw QBO Bill update payload. Include only writable fields for sparse updates."),
 });
 
-const toolHandler = async (args: { [x: string]: any }) => {
-  const response = await updateQuickbooksBill(args.bill);
+const toolHandler = async ({ params }: any) => {
+  const response = await updateQuickbooksBill(params.bill);
 
   if (response.isError) {
     return {
@@ -57,4 +43,4 @@ export const UpdateBillTool: ToolDefinition<typeof toolSchema> = {
   description: toolDescription,
   schema: toolSchema,
   handler: toolHandler,
-}; 
+};

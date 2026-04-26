@@ -2,31 +2,28 @@ import { createQuickbooksBill } from "../handlers/create-quickbooks-bill.handler
 import { ToolDefinition } from "../types/tool-definition.js";
 import { z } from "zod";
 
-const toolName = "create-bill";
-const toolDescription = "Create a bill in QuickBooks Online.";
+const toolName = "create_bill";
+const toolDescription = "Create a supplier bill in QuickBooks Online with one category expense row.";
 const toolSchema = z.object({
-  bill: z.object({
-    Line: z.array(z.object({
-      Amount: z.number(),
-      DetailType: z.string(),
-      Description: z.string(),
-      AccountRef: z.object({
-        value: z.string(),
-        name: z.string().optional(),
-      }),
-    })),
-    VendorRef: z.object({
-      value: z.string(),
-      name: z.string().optional(),
-    }),
-    DueDate: z.string(),
-    Balance: z.number(),
-    TotalAmt: z.number(),
-  }),
+  vendor_ref: z.string().min(1).describe("QuickBooks Vendor/Supplier ID"),
+  account_ref: z.string().min(1).describe("QuickBooks category/account ID for the bill expense row"),
+  amount: z.number().positive().describe("Final supplier bill amount"),
+  description: z.string().min(1).describe("Single category row description"),
+  doc_number: z.string().min(1).describe("Supplier invoice/bill number"),
+  txn_date: z.string().min(1).describe("Bill date in YYYY-MM-DD format"),
+  due_date: z.string().min(1).describe("Due date in YYYY-MM-DD format"),
+  terms_ref: z.string().min(1).describe("QuickBooks terms ID"),
+  currency_ref: z.string().min(1).describe("Currency code or QuickBooks currency ID, e.g. SGD or USD"),
+  tax_code_ref: z.string().min(1).describe("QuickBooks GST/tax code ID"),
+  class_ref: z.string().min(1).describe("QuickBooks class/project ID"),
+  exchange_rate: z.number().positive().optional().describe("Exchange rate for multicurrency bills"),
+  global_tax_calculation: z.enum(["TaxExcluded", "TaxInclusive", "NotApplicable"]).optional().describe("QBO global tax calculation mode"),
+  private_note: z.string().optional().describe("Private note on the bill"),
+  ap_account_ref: z.string().optional().describe("Optional Accounts Payable account ID"),
 });
 
-const toolHandler = async (args: { [x: string]: any }) => {
-  const response = await createQuickbooksBill(args.bill);
+const toolHandler = async ({ params }: any) => {
+  const response = await createQuickbooksBill(params);
 
   if (response.isError) {
     return {
@@ -56,4 +53,4 @@ export const CreateBillTool: ToolDefinition<typeof toolSchema> = {
   description: toolDescription,
   schema: toolSchema,
   handler: toolHandler,
-}; 
+};

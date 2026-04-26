@@ -160,7 +160,7 @@ Complete CRUD operations are available for all entity types:
 
 | Tool | Description |
 |------|-------------|
-| `create_invoice` | Create a new invoice |
+| `create_invoice` | Create a new invoice with customer, terms, dates, tax, exchange rate, line items, and attachments |
 | `get_invoice` | Get invoice by ID |
 | `update_invoice` | Update invoice details |
 | `delete_invoice` | Delete/void an invoice |
@@ -186,7 +186,7 @@ Complete CRUD operations are available for all entity types:
 
 | Tool | Description |
 |------|-------------|
-| `create_bill` | Create a new bill |
+| `create_bill` | Create a supplier bill with one category expense row |
 | `get_bill` | Get bill by ID |
 | `update_bill` | Update bill details |
 | `delete_bill` | Delete a bill |

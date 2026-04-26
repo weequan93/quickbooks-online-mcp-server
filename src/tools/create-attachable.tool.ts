@@ -5,14 +5,23 @@ import { z } from "zod";
 const toolName = "create_attachable";
 const toolDescription = "Create a new attachable (file attachment reference) in QuickBooks Online.";
 const toolSchema = z.object({
-  file_name: z.string().min(1).describe("File name"),
+  file_name: z.string().min(1).optional().describe("File name"),
+  file_path: z.string().min(1).optional().describe("Local file path to upload"),
   note: z.string().optional().describe("Note about the attachment"),
   category: z.string().optional().describe("Attachment category"),
   content_type: z.string().optional().describe("MIME content type"),
   attachable_ref: z.object({
-    entity_ref_type: z.string().describe("Entity type (e.g., 'Invoice', 'Bill')"),
-    entity_ref_value: z.string().describe("Entity ID to attach to"),
+    entity_ref_type: z.string().optional().describe("Entity type (e.g., 'Invoice', 'Bill')"),
+    entity_ref_value: z.string().optional().describe("Entity ID to attach to"),
   }).optional().describe("Reference to entity to attach to"),
+}).superRefine((data, ctx) => {
+  if (!data.file_name && !data.file_path) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "file_name or file_path is required",
+      path: ["file_name"],
+    });
+  }
 });
 
 const toolHandler = async ({ params }: any) => {

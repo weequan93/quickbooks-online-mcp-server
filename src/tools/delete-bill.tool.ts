@@ -2,17 +2,27 @@ import { deleteQuickbooksBill } from "../handlers/delete-quickbooks-bill.handler
 import { ToolDefinition } from "../types/tool-definition.js";
 import { z } from "zod";
 
-const toolName = "delete-bill";
-const toolDescription = "Delete a bill in QuickBooks Online.";
+const toolName = "delete_bill";
+const toolDescription = "Delete a bill in QuickBooks Online. Provide id alone, or id plus sync_token for QBO simplified delete.";
 const toolSchema = z.object({
+  id: z.string().min(1).optional().describe("QuickBooks Bill ID. If sync_token is omitted, the SDK fetches the bill before deleting."),
+  sync_token: z.string().min(1).optional().describe("QuickBooks Bill SyncToken for simplified delete"),
   bill: z.object({
     Id: z.string(),
     SyncToken: z.string(),
-  }),
+  }).optional().describe("Raw QBO Bill delete payload"),
+}).superRefine((data, ctx) => {
+  if (!data.id && !data.bill) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "id or bill is required",
+      path: ["id"],
+    });
+  }
 });
 
-const toolHandler = async (args: { [x: string]: any }) => {
-  const response = await deleteQuickbooksBill(args.bill);
+const toolHandler = async ({ params }: any) => {
+  const response = await deleteQuickbooksBill(params);
 
   if (response.isError) {
     return {
@@ -42,4 +52,4 @@ export const DeleteBillTool: ToolDefinition<typeof toolSchema> = {
   description: toolDescription,
   schema: toolSchema,
   handler: toolHandler,
-}; 
+};
