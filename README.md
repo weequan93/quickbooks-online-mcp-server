@@ -131,6 +131,7 @@ Complete CRUD operations are available for all entity types:
 | **Cash Flow** | `get_cash_flow` | Cash inflows and outflows |
 | **Trial Balance** | `get_trial_balance` | Debit and credit balances |
 | **General Ledger** | `get_general_ledger` | Complete transaction history |
+| **Posted Bank Transactions** | `get_posted_bank_transactions` | Posted bank-account ledger rows from General Ledger; not Banking tab Pending/For review feed rows |
 | **Customer Sales** | `get_customer_sales` | Sales by customer |
 | **Aged Receivables** | `get_aged_receivables` | Outstanding customer invoices |
 | **Aged Receivables Detail** | `get_aged_receivables_detail` | Detailed aging breakdown |
@@ -242,6 +243,9 @@ Complete CRUD operations are available for all entity types:
 | `update_transfer` | Update transfer details |
 | `delete_transfer` | Delete a transfer |
 | `search_transfers` | Search transfers |
+| `get_posted_bank_transactions` | Read posted bank-account ledger rows for reconciliation; does not read Pending/For review bank-feed rows |
+
+Note: QuickBooks Online Banking tab Pending/For review bank-feed transactions are separate from posted ledger transactions. This MCP currently does not expose a supported QuickBooks Online API surface for those pending bank-feed rows.
 
 </details>
 

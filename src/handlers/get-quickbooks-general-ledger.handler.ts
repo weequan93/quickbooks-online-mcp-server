@@ -24,7 +24,19 @@ export async function getQuickbooksGeneralLedger(options: GeneralLedgerOptions):
     if (options.sort_by) params.sort_by = options.sort_by;
 
     return new Promise((resolve) => {
-      (quickbooks as any).reportGeneralLedger(params, (err: any, report: any) => {
+      const reportGeneralLedger =
+        (quickbooks as any).reportGeneralLedgerDetail || (quickbooks as any).reportGeneralLedger;
+
+      if (typeof reportGeneralLedger !== "function") {
+        resolve({
+          result: null,
+          isError: true,
+          error: "QuickBooks client does not expose a General Ledger report method",
+        });
+        return;
+      }
+
+      reportGeneralLedger.call(quickbooks, params, (err: any, report: any) => {
         if (err) resolve({ result: null, isError: true, error: formatError(err) });
         else resolve({ result: report, isError: false, error: null });
       });

@@ -12,6 +12,7 @@ const { getQuickbooksProfitAndLoss } = await import('../../../src/handlers/get-q
 const { getQuickbooksCashFlow } = await import('../../../src/handlers/get-quickbooks-cash-flow.handler');
 const { getQuickbooksTrialBalance } = await import('../../../src/handlers/get-quickbooks-trial-balance.handler');
 const { getQuickbooksGeneralLedger } = await import('../../../src/handlers/get-quickbooks-general-ledger.handler');
+const { getQuickbooksPostedBankTransactions } = await import('../../../src/handlers/get-quickbooks-bank-transactions.handler');
 const { getQuickbooksCustomerSales } = await import('../../../src/handlers/get-quickbooks-customer-sales.handler');
 const { getQuickbooksAgedReceivables } = await import('../../../src/handlers/get-quickbooks-aged-receivables.handler');
 const { getQuickbooksCustomerBalance } = await import('../../../src/handlers/get-quickbooks-customer-balance.handler');
@@ -213,16 +214,17 @@ describe('Report Handlers', () => {
   describe('getQuickbooksGeneralLedger', () => {
     it('should get general ledger report', async () => {
       const mockReport = { Header: { ReportName: 'GeneralLedger' } };
-      mockQuickBooksInstance.reportGeneralLedger.mockImplementation((params: any, cb: any) => cb(null, mockReport));
+      mockQuickBooksInstance.reportGeneralLedgerDetail.mockImplementation((params: any, cb: any) => cb(null, mockReport));
 
       const result = await getQuickbooksGeneralLedger({ account: '1', source_account: '2', sort_by: 'Date' });
 
       expect(result.isError).toBe(false);
+      expect(mockQuickBooksInstance.reportGeneralLedgerDetail).toHaveBeenCalled();
     });
 
     it('should handle all options', async () => {
       const mockReport = { Header: {} };
-      mockQuickBooksInstance.reportGeneralLedger.mockImplementation((params: any, cb: any) => cb(null, mockReport));
+      mockQuickBooksInstance.reportGeneralLedgerDetail.mockImplementation((params: any, cb: any) => cb(null, mockReport));
 
       const result = await getQuickbooksGeneralLedger({
         start_date: '2024-01-01',
@@ -236,8 +238,21 @@ describe('Report Handlers', () => {
       expect(result.isError).toBe(false);
     });
 
+    it('should fall back to legacy general ledger method', async () => {
+      const mockReport = { Header: { ReportName: 'GeneralLedger' } };
+      const reportGeneralLedgerDetail = mockQuickBooksInstance.reportGeneralLedgerDetail;
+      (mockQuickBooksInstance as any).reportGeneralLedgerDetail = undefined;
+      mockQuickBooksInstance.reportGeneralLedger.mockImplementation((params: any, cb: any) => cb(null, mockReport));
+
+      const result = await getQuickbooksGeneralLedger({});
+      (mockQuickBooksInstance as any).reportGeneralLedgerDetail = reportGeneralLedgerDetail;
+
+      expect(result.isError).toBe(false);
+      expect(mockQuickBooksInstance.reportGeneralLedger).toHaveBeenCalled();
+    });
+
     it('should handle API errors', async () => {
-      mockQuickBooksInstance.reportGeneralLedger.mockImplementation((params: any, cb: any) =>
+      mockQuickBooksInstance.reportGeneralLedgerDetail.mockImplementation((params: any, cb: any) =>
         cb(new Error('Report failed'), null)
       );
 
@@ -253,6 +268,71 @@ describe('Report Handlers', () => {
 
       expect(result.isError).toBe(true);
       expect(result.error).toContain('Auth failed');
+    });
+  });
+
+  describe('getQuickbooksPostedBankTransactions', () => {
+    it('should flatten general ledger report rows for bank reconciliation', async () => {
+      const mockReport = {
+        Columns: {
+          Column: [
+            { ColTitle: 'Date' },
+            { ColTitle: 'Transaction Type' },
+            { ColTitle: 'Num' },
+            { ColTitle: 'Name' },
+            { ColTitle: 'Memo/Description' },
+            { ColTitle: 'Account' },
+            { ColTitle: 'Split' },
+            { ColTitle: 'Amount' },
+            { ColTitle: 'Balance' },
+          ],
+        },
+        Rows: {
+          Row: [
+            {
+              Header: { ColData: [{ value: 'Checking' }] },
+              Rows: {
+                Row: [
+                  {
+                    ColData: [
+                      { value: '2026-03-02' },
+                      { value: 'Bill Payment' },
+                      { value: '814000843004223526' },
+                      { value: 'SP GROUP' },
+                      { value: 'Utilities' },
+                      { value: 'Checking' },
+                      { value: 'Accounts Payable' },
+                      { value: '-123.45' },
+                      { value: '1000.00' },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      };
+      mockQuickBooksInstance.reportGeneralLedgerDetail.mockImplementation((params: any, cb: any) => cb(null, mockReport));
+
+      const result = await getQuickbooksPostedBankTransactions({
+        start_date: '2026-03-01',
+        end_date: '2026-03-31',
+        account: '42',
+        include_raw_report: false,
+      });
+
+      expect(result.isError).toBe(false);
+      expect(result.result.row_count).toBe(1);
+      expect(result.result.rows[0]).toMatchObject({
+        date: '2026-03-02',
+        transaction_type: 'Bill Payment',
+        doc_num: '814000843004223526',
+        name: 'SP GROUP',
+        amount: '-123.45',
+        balance: '1000.00',
+        group: 'Checking',
+      });
+      expect(result.result.raw_report).toBeUndefined();
     });
   });
 
