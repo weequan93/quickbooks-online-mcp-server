@@ -15,7 +15,7 @@ const toolSchema = z.object({
   terms_ref: z.string().min(1).describe("QuickBooks terms ID"),
   currency_ref: z.string().min(1).describe("Currency code or QuickBooks currency ID, e.g. SGD or USD"),
   tax_code_ref: z.string().min(1).describe("QuickBooks GST/tax code ID"),
-  class_ref: z.string().min(1).describe("QuickBooks class/project ID"),
+  class_ref: z.string().min(1).optional().describe("Optional QuickBooks class/project ID"),
   exchange_rate: z.number().positive().optional().describe("Exchange rate for multicurrency bills"),
   global_tax_calculation: z.enum(["TaxExcluded", "TaxInclusive", "NotApplicable"]).optional().describe("QBO global tax calculation mode"),
   private_note: z.string().optional().describe("Private note on the bill"),

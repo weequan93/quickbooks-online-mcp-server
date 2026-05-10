@@ -103,11 +103,32 @@ describe("Supplier Bill Support", () => {
     expect(mockQuickBooksInstance.createBill).not.toHaveBeenCalled();
   });
 
+  it("creates a bill without a class when class_ref is omitted", async () => {
+    (mockQuickBooksInstance.findBills as jest.Mock).mockImplementation((_criteria: any, cb: any) => {
+      cb(null, { QueryResponse: { Bill: [] } });
+    });
+    (mockQuickBooksInstance.createBill as jest.Mock).mockImplementation((payload: any, cb: any) => {
+      cb(null, { Id: "bill-1", ...payload });
+    });
+
+    const result = await createQuickbooksBill({ ...supplierBillInput, class_ref: undefined });
+
+    expect(result.isError).toBe(false);
+
+    const payload = (mockQuickBooksInstance.createBill as jest.Mock).mock.calls[0][0] as any;
+    expect(payload.Line[0].AccountBasedExpenseLineDetail).toMatchObject({
+      AccountRef: { value: "account-1" },
+      TaxCodeRef: { value: "tax-zr" },
+    });
+    expect(payload.Line[0].AccountBasedExpenseLineDetail.ClassRef).toBeUndefined();
+  });
+
   it("exposes create_bill schema required by the supplier skill", () => {
     expect(CreateBillTool.name).toBe("create_bill");
     expect(CreateBillTool.schema.safeParse(supplierBillInput).success).toBe(true);
     expect(CreateBillTool.schema.safeParse({ bill: { VendorRef: { value: "vendor-1" } } }).success).toBe(false);
-    expect(CreateBillTool.schema.safeParse({ ...supplierBillInput, class_ref: undefined }).success).toBe(false);
+    expect(CreateBillTool.schema.safeParse({ ...supplierBillInput, class_ref: undefined }).success).toBe(true);
+    expect(CreateBillTool.schema.safeParse({ ...supplierBillInput, class_ref: "" }).success).toBe(false);
   });
 
   it("gets bills using the MCP params wrapper", async () => {

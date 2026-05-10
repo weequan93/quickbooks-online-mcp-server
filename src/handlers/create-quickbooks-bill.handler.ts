@@ -13,7 +13,7 @@ export interface CreateBillInput {
   terms_ref: string;
   currency_ref: string;
   tax_code_ref: string;
-  class_ref: string;
+  class_ref?: string;
   exchange_rate?: number;
   global_tax_calculation?: "TaxExcluded" | "TaxInclusive" | "NotApplicable";
   private_note?: string;
@@ -28,8 +28,9 @@ function buildBillPayload(data: CreateBillInput) {
   const lineDetail: any = {
     AccountRef: ref(data.account_ref),
     TaxCodeRef: ref(data.tax_code_ref),
-    ClassRef: ref(data.class_ref),
   };
+
+  if (data.class_ref) lineDetail.ClassRef = ref(data.class_ref);
 
   const payload: any = {
     VendorRef: ref(data.vendor_ref),
