@@ -2,6 +2,7 @@
 
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { QuickbooksMCPServer } from "./server/qbo-mcp-server.js";
+import { registerConfiguredAccountTools } from "./account/tools.js";
 // import { ListInvoicesTool } from "./tools/list-invoices.tool.js";
 // import { CreateCustomerTool } from "./tools/create-customer.tool.js";
 import { CreateInvoiceTool } from "./tools/create-invoice.tool.js";
@@ -419,6 +420,9 @@ const main = async () => {
   RegisterTool(server, GetAgedPayablesTool);
   RegisterTool(server, GetVendorExpensesTool);
   RegisterTool(server, GetVendorBalanceTool);
+
+  // The separate account service is optional and never uses QuickBooks OAuth.
+  registerConfiguredAccountTools(server, "combined");
 
   // Start receiving messages on stdin and sending messages on stdout
   const transport = new StdioServerTransport();

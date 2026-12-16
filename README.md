@@ -5,11 +5,9 @@
 **A comprehensive Model Context Protocol (MCP) server for QuickBooks Online**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Tools](https://img.shields.io/badge/Tools-143-green.svg)](#available-tools)
+[![Account module](https://img.shields.io/badge/Account_module-5_tools-green.svg)](#account-reconciliation-module)
 [![Entities](https://img.shields.io/badge/Entities-29-orange.svg)](#entities)
 [![Reports](https://img.shields.io/badge/Reports-11-purple.svg)](#reports)
-[![Coverage](https://img.shields.io/badge/Coverage-100%25-brightgreen.svg)](#testing)
-[![Tests](https://img.shields.io/badge/Tests-335-blue.svg)](#testing)
 
 [Quick Start](#quick-start) | [Available Tools](#available-tools) | [Authentication](#authentication) | [Documentation](#documentation)
 
@@ -23,7 +21,7 @@ This MCP server provides complete QuickBooks Online API integration for Claude C
 
 ### Key Features
 
-- **143 Total Tools** - Complete coverage of QuickBooks Online API
+- **Optional account reconciliation module** with two reads, three approval-gated writes and offline evidence inspection
 - **29 Entity Types** - Full CRUD operations (Create, Read, Update, Delete, Search)
 - **11 Financial Reports** - Balance Sheet, P&L, Cash Flow, and more
 - **OAuth 2.0 Authentication** - Secure token-based authentication
@@ -83,6 +81,93 @@ Add to your Claude Code MCP configuration:
 ```
 
 ---
+
+## Account reconciliation module
+
+The [account module](src/account/) can call an independent account service or inspect saved evidence offline. The historical reference `2026-12-16.2` documents partial business fields. Your service determines which additional fields it requires and whether it can actually post to an accounting provider. These five paths are separate from the QuickBooks OAuth client.
+
+### Run with saved evidence
+
+Build with `npm run build` (tested with Node.js 22). Run `node /absolute/path/to/dist/account-server.js` over stdio. With no account configuration, all five tools are read-only. Pass sanitized evidence under `params`. The [synthetic fixtures](tests/fixtures/reconciliation-examples.json) illustrate the local inputs.
+
+| Tool | Available inputs and behavior |
+|---|---|
+| `account_get_transactions` | Pass `pages` containing individual feed response bodies, in order. Reads `items` and the observed `totalTransactionsCount`. Also accepts the unverified parser variant `txnList.olbTxns`. |
+| `account_advanced_match_details` | Pass a saved lookup in `response`. Reads `olbTxn` and `homeCurrencyMatchingTxns`. Preserves numeric and string amounts. A candidate requires independent verification. |
+| `account_batch_accept_transactions` | Inspect an optional `request.txnList.olbTxns` fragment (up to 20 MATCH or ADD rows) or `response.acceptedTxns`. Returns recorded accounts, links and count when available. |
+| `account_accept_transactions` | Inspect one `request.olbTxns` selection or a saved `response`. Reports whether the key `success` exists and preserves its supplied value. The historical log establishes neither its type nor meaning. |
+| `account_sales_receipt` | Compare `request.DepositToAccountRef.value` with an optional separate `receiptRead.DepositToAccountRef.value`. Confirm company and receipt identity independently. The documented fallback applied to Leathersolution Pte Ltd. Management used its accounting connector. |
+
+When inspecting evidence, the last three tools return `submitted: false` locally. Supplying a saved `response` or `receiptRead` always keeps the call offline. **With a configured service, supplying only `params.request` on a write tool prompts for a real POST.**
+
+For example, inspect a saved feed body with `account_get_transactions`.
+
+```json
+{
+  "params": {
+    "pages": [
+      { "items": [{ "olbTxnDate": "2030-03-07", "amount": 42.5 }], "totalTransactionsCount": 1 }
+    ],
+    "startDate": "2030-03-01",
+    "endDate": "2030-03-31"
+  }
+}
+```
+
+The `pages`, `request`, `response` and `receiptRead` wrappers are MCP inputs only. Extract the response bodies from any saved capture wrappers. Reporting dates are inclusive local filters on ISO `olbTxnDate`. The returned total reflects the latest reported source count, before local filtering.
+
+### Configure the account service
+
+For a separately authorized service, copy [`.env.account.example`](.env.account.example) to `.env.account` beside `package.json`. Set the exact base path and quoted service headers. Alternatively supply both values together in the MCP host environment, which takes precedence. Keep keys out of the tracked `.env` file.
+
+```dotenv
+ACCOUNT_API_BASE_URL=https://your-service.example.invalid/account
+ACCOUNT_API_HEADERS="  -H 'api-key: example-key' \
+  -H 'api-pass: example-pass'"
+```
+
+For Codex, the same two settings can go in the existing server's `[mcp_servers.<server_name>.env]` table in `.codex/config.toml`. A TOML multiline literal string preserves the pasted backslashes. Replace the fictional values with settings from your independent service and keep the file out of version control.
+
+```toml
+ACCOUNT_API_BASE_URL = "https://your-service.example.invalid/account"
+ACCOUNT_API_HEADERS = '''
+  -H 'api-key: example-key' \
+  -H 'api-pass: example-pass'
+'''
+```
+
+The header parser supports quoted `-H` and `--header` entries and trailing continuation backslashes. For an independent service that uses a numeric passkey, add `-b 'x-pass-key:00123'` on its own line inside the same header block. The MCP sends `Passkey: x-pass-key:00123` on reads and approved writes. This custom flag preserves the prefix and leading zeros. Only one `Passkey` header is allowed, including any supplied with `-H`.
+
+
+### Troubleshoot offline tools
+
+If either account setting is supplied by the MCP host, the server uses that environment for both values and ignores `.env.account`. Check the active server's environment in the project's `.codex/config.toml` when troubleshooting Codex. To switch to `.env.account`, remove both overrides from that profile and restart the server.
+
+
+### Approved POST requests
+
+Pass the JSON object to send under `params.request` and omit saved evidence. Only that object is serialized. The client preserves additional business fields for matches and batches. It never fills in missing record IDs, versions or other service-specific values.
+
+| Tool | POST path relative to the configured base | Body |
+|---|---|---|
+| `account_batch_accept_transactions` | `batchAcceptTransactions?acceptOnly=true` | `txnList.olbTxns` containing 1–20 rows |
+| `account_accept_transactions` | `acceptTransactions` | `olbTxns` containing a single bank row and at most one selected receipt |
+| `account_sales_receipt` | `salesreceipt?operation=update` | `sparse: true` and `DepositToAccountRef.value`, optionally `Id` and `SyncToken`. Only the deposit destination can change. |
+
+Each POST requires interactive MCP approval (elicitation). Review the exact destination and JSON body before approving. Receipt changes require separate approval. Declining, cancelling or using a client without elicitation prevents the request.
+
+The caller receives `{ "status": 422, "body": { "message": "Missing field" } }` for an illustrative HTTP 422 JSON response. JSON, plain text, malformed JSON and empty responses are supported. Empty bodies become `null`. The adapter masks reflected credential values, omits response headers, and marks non-2xx replies as MCP errors while retaining their bodies. The result is available as both text and structured content.
+
+There are no automatic retries. A successful HTTP response alone cannot confirm a link. Verify the intended allocation in Accepted and the disappearance of the row from Pending. Read the receipt separately to check a deposit change. If the outcome is unclear, check before resubmitting.
+
+### GET requests
+
+- `account_get_transactions` accepts `accountId`, `reviewState` (default `PENDING`, also `ACCEPTED`), `sort` (default `txnDate`), `ignoreMatching` (default false) and `useCache` (default true). These are the only five query fields. The adapter manages `x-range`. It uses `items=0-49` as its convention for inclusive zero-based ranges. The historical reference does not establish the exact header syntax. Set `startIndex`, `pageSize` (1–50), or `allPages: false` locally to control scanning. Full pages trigger another range even when the reported total appears complete.
+- `account_advanced_match_details` accepts `id`, `lowDate`, `highDate` and `initial` (default true). It makes a single lookup without a range header.
+
+The final `x-content-range` may retain the requested upper bound. For example, the historical 69-row feed returned 50 rows with `items 0-49/69`, then 19 with `items 50-99/69`. The reader accepts either that second header or `items 50-68/69`. This example comes from a separate capture and establishes no transaction count for Management LS1.
+
+Restart the MCP server after changing settings. The combined QuickBooks entry point `dist/index.js` also includes the five tools when account service settings are present. Use one entry point to avoid duplicate tools.
 
 ## Available Tools
 
@@ -245,7 +330,7 @@ Complete CRUD operations are available for all entity types:
 | `search_transfers` | Search transfers |
 | `get_posted_bank_transactions` | Read posted bank-account ledger rows for reconciliation; does not read Pending/For review bank-feed rows |
 
-Note: QuickBooks Online Banking tab Pending/For review bank-feed transactions are separate from posted ledger transactions. This MCP currently does not expose a supported QuickBooks Online API surface for those pending bank-feed rows.
+QuickBooks Online Banking tab Pending/For review bank-feed transactions are separate from posted ledger transactions. The [account module](#account-reconciliation-module) reads saved feed evidence or a compatible read service.
 
 </details>
 
@@ -388,12 +473,14 @@ npm run build
 npm test
 ```
 
-The test suite includes **335 tests** with **100% code coverage** across all metrics (statements, branches, functions, lines).
+The default command enforces a repository-wide 100% coverage threshold. To run the account module tests in isolation, use `npm test -- --runInBand tests/unit/account`. They use fictional fixtures and mocked HTTP requests.
 
 ### Project Structure
 
 ```
 src/
+├── account/          # Independent reconciliation service client, schemas and MCP tools
+├── account-server.ts # Standalone account MCP entry point
 ├── clients/          # QuickBooks API client
 ├── handlers/         # Business logic handlers (87 files)
 ├── tools/           # MCP tool definitions
@@ -402,7 +489,9 @@ src/
 └── index.ts         # Server entry point
 
 tests/
-├── unit/            # Unit tests (335 tests)
+├── fixtures/        # Fictional API examples
+├── unit/            # Unit tests
+│   ├── account/     # Account configuration and MCP tests
 │   ├── handlers/    # Handler tests (11 test files)
 │   └── helpers/     # Helper tests
 └── mocks/           # Test mocks

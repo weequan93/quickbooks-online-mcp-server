@@ -1,0 +1,67 @@
+{
+  "note": "Synthetic offline parser tests only. These are neither captured records nor complete write payloads.",
+  "page": {
+    "totalTransactionsCount": 2,
+    "items": [
+      {
+        "olbTxnId": "test-A",
+        "olbTxnDate": "2030-03-07",
+        "amount": 42.5,
+        "openBalance": 42.5,
+        "description": "Test",
+        "origDescription": "Test original",
+        "suggestedMatches": {},
+        "linkedTxns": []
+      },
+      {
+        "id": "test-B",
+        "olbTxnDate": "2030-03-08",
+        "amount": -3.25,
+        "transfer": false,
+        "creditCardPayment": false
+      }
+    ]
+  },
+  "laterPage": {
+    "totalTransactionsCount": 3,
+    "items": [
+      { "olbTxnId": "test-C", "olbTxnDate": "2030-03-09", "amount": 60 }
+    ]
+  },
+  "lookup": {
+    "olbTxn": { "olbTxnDate": "2030-03-07", "amount": "42.50", "openBalance": 42.5 },
+    "homeCurrencyMatchingTxns": [
+      { "txnDate": "2030-03-06", "amount": 42.5, "homeAmount": "42.50" }
+    ]
+  },
+  "batchEvidence": {
+    "request": {
+      "txnList": {
+        "olbTxns": [
+          { "acceptType": "MATCH", "amount": 42.5 },
+          { "acceptType": "ADD", "amount": -3.25 }
+        ]
+      }
+    },
+    "response": {
+      "acceptedTxns": [
+        {
+          "olbTxnId": "test-A",
+          "qboAccount": { "accountId": "test-account" },
+          "matchedQboTxns": [{ "qboTxnId": "test-receipt", "details": [] }]
+        }
+      ]
+    }
+  },
+  "selectionEvidence": {
+    "request": {
+      "olbTxns": [
+        { "acceptType": "MATCH", "selectedMatches": { "matchedTxns": [{ "paymentAmount": "42.50" }] } }
+      ]
+    }
+  },
+  "correctionEvidence": {
+    "request": { "sparse": true, "DepositToAccountRef": { "value": "test-account" } },
+    "receiptRead": { "DepositToAccountRef": { "value": "test-account" } }
+  }
+}
