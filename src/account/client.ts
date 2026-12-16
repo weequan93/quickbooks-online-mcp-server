@@ -24,7 +24,7 @@ const writePaths = {
 export type WriteOperation = keyof typeof writePaths;
 
 export class ServiceReply {
-  constructor(readonly status: number, readonly body: unknown) {}
+  constructor(readonly status: number, readonly body: unknown) { }
 }
 
 // A service can echo credentials in an error. Keep the rest of the response
@@ -95,7 +95,7 @@ export async function postToAccountService(
 }
 
 export class AccountApi {
-  constructor(private readonly config?: AccountConfig, private readonly offlineReason?: string) {}
+  constructor(private readonly config?: AccountConfig, private readonly offlineReason?: string) { }
 
   async list(params: ListParams, signal: AbortSignal) {
     const pages = "pages" in params ? params.pages : this.readPages(params, signal);
@@ -131,7 +131,7 @@ export class AccountApi {
       const lastIndex = start + (rows.length - 1);
       const echoedFinalEnd = Number(bounds?.[2]) === end && total === start + rows.length;
       if (rows.length > pageSize || (bounds && rows.length &&
-          (Number(bounds[1]) !== start || (Number(bounds[2]) !== lastIndex && !echoedFinalEnd)))) {
+        (Number(bounds[1]) !== start || (Number(bounds[2]) !== lastIndex && !echoedFinalEnd)))) {
         throw new Error("Bank feed response does not match the requested range.");
       }
       for (const row of rows) {

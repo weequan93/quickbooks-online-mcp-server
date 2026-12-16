@@ -27,6 +27,8 @@ describe("account service settings", () => {
     "-H 'Passkey: dummy' -b 'x-pass-key:123'", "-b 'x-pass-key:123' -H 'PASSKEY: dummy'",
     "-H 'Cookie: dummy'", "-H 'Host: dummy'", "-H 'Bad Name: dummy'", "-H 'A: dummy' -H 'a: other'",
     "-H 'missing-colon'", "-H 'empty:'", "-H 'x: dummy\u0001data'",
+    "-H 'First: ok' junk -H 'Last: dummy'", "-H 'First: ok' -H 'unfinished: dummy",
+    "-H 'First: ok' --cookie 'session=dummy'", "-H 'First: ok' -H 'Content-Length: 123'",
   ])("rejects invalid service flags or conflicting headers without revealing input %#", input => {
     expect(() => parseAccountHeaders(input)).toThrow(/header/i);
     expect(() => parseAccountHeaders(input)).not.toThrow(/123|456|dummy|abc/);

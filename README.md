@@ -187,7 +187,11 @@ ACCOUNT_API_HEADERS = '''
 '''
 ```
 
-The header parser supports quoted `-H` and `--header` entries and trailing continuation backslashes. For an independent service that uses a numeric passkey, add `-b 'x-pass-key:00123'` on its own line inside the same header block. The MCP sends `Passkey: x-pass-key:00123` on reads and approved writes. This custom flag preserves the prefix and leading zeros. Only one `Passkey` header is allowed, including any supplied with `-H`.
+Set `ACCOUNT_API_BASE_URL` to the service's base path without credentials, a query, or a fragment. For example, the base above resolves to `https://your-service.example.invalid/account/getTransactions` for a feed request. Supply query values through the tool parameters. The server encodes them when it builds the request.
+
+The header parser reads all quoted `-H` and `--header` entries, including lines joined with trailing backslashes. Malformed entries, duplicate names (case-insensitive), and reserved headers such as `Cookie` or `Host` leave the account tools offline. The `[QBO]` request logs show the operation and header names without their values.
+
+For an independent service that uses a numeric passkey, add `-b 'x-pass-key:00123'` on its own line inside the same header block. The MCP sends `Passkey: x-pass-key:00123` on reads and approved writes. This custom flag preserves the prefix and leading zeros. Only one `Passkey` header is allowed, including any supplied with `-H`.
 
 
 ### Troubleshoot offline tools

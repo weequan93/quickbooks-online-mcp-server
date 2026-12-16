@@ -151,6 +151,30 @@ describe("account tool startup", () => {
     const tools = await start("combined");
     expect(tools.map(t => t.annotations?.readOnlyHint)).toEqual([true, true, false, false, false]);
   });
+
+  it("preserves the MCP base path and all service headers while encoding query values", async () => {
+    jest.replaceProperty(process, "env", {
+      ACCOUNT_API_BASE_URL: "https://service.example/team%20one/account",
+      ACCOUNT_API_HEADERS: [
+        "-H 'Accept: application/json' \\",
+        "--header 'X-Example: first:second' \\",
+        "-H 'Api-Key: private-value'",
+      ].join("\n"),
+    });
+    const log = jest.spyOn(console, "error").mockImplementation(() => {});
+    await start("combined");
+    responses.push(Response.json({ items: [] }));
+    await resultData(list, feedInput);
+    const [sent] = requests;
+    const url = new URL(sent.url);
+    expect(url.pathname).toBe("/team%20one/account/getTransactions");
+    expect(url.search).toContain("accountId=test+%2B+%26");
+    expect(url.searchParams.get("accountId")).toBe(feedInput.accountId);
+    expect(sent.headers.get("accept")).toBe("application/json");
+    expect(sent.headers.get("x-example")).toBe("first:second");
+    expect(sent.headers.get("api-key")).toBe("private-value");
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(/private-value|first:second|accountId=|test\+/);
+  });
 });
 
 describe("historical reconciliation tools", () => {

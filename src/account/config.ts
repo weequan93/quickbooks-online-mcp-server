@@ -1,3 +1,4 @@
+import { validateHeaderName, validateHeaderValue } from "node:http";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 
@@ -17,35 +18,46 @@ export function checkAccountService(url: URL): void {
   }
 }
 
+const reservedHeaders = new Set(["cookie", "host", "content-length", "transfer-encoding", "connection"]);
+
 // Parse data only. Never run a shell, expand variables, or accept other curl flags.
 export function parseAccountHeaders(input: string): Headers {
   const headers = new Headers();
-  const token = /(?:-(H|b)|--(header|cookie))\s+(?:'([^'\r\n]*)'|"([^"\r\n]*)")(?=\s|\\|$)/y;
-  // This service-specific flag accepts only a prefixed decimal key.
-  const match = token.exec(input);
-  if (match) {
-    const isCookieFlag = match[1] === 'b' || match[2] === 'cookie';
-    const rawValue = match[3] ?? match[4];
+  // Sticky matching keeps malformed text between valid entries from being skipped.
+  const token = /\s*(-H|--header|-b)\s+(?:'([^'\r\n]*)'|"([^"\r\n]*)")(?:\s*\\\s*|\s+|$)/y;
+  const invalid = new AccountConfigError("Invalid ACCOUNT_API_HEADERS. Check quoted entries and duplicate or reserved names.");
+  do {
 
-    if (isCookieFlag) {
-      // Treat rawValue as the 'Cookie' header value
-      headers.set("Cookie", rawValue);
+    const match = token.exec(input);
+
+    if (!match) throw invalid;
+    const raw = match[2] ?? match[3];
+
+    if (match[1] == "-b") {
+      headers.set("Cookie", match[2]);
     } else {
-      // Parse standard 'Key: Value' header from rawValue
-      const sepIndex = rawValue.indexOf(':');
-      if (sepIndex !== -1) {
-        const key = rawValue.slice(0, sepIndex).trim();
-        const val = rawValue.slice(sepIndex + 1).trim();
-        headers.set(key, val);
+      const colon = raw.indexOf(":");
+      if (colon < 1) throw invalid;
+      const name = raw.slice(0, colon);
+      const value = raw.slice(colon + 1).trim();
+      try {
+        validateHeaderName(name);
+        validateHeaderValue(name, value);
+      } catch {
+        // Node validation errors can include the supplied header name.
+        throw invalid;
       }
+      if (!value || reservedHeaders.has(name.toLowerCase()) || headers.has(name)) throw invalid;
+      headers.set(name, value);
     }
-  }
+  } while (token.lastIndex < input.length);
   return headers;
 }
 
 export function accountConfig(env: NodeJS.ProcessEnv): AccountConfig | undefined {
   const base = env.ACCOUNT_API_BASE_URL?.trim();
   const block = env.ACCOUNT_API_HEADERS?.trim();
+
   if (!base && !block) return undefined;
   if (!base || !block) throw new AccountConfigError("Set both ACCOUNT_API_BASE_URL and ACCOUNT_API_HEADERS.");
   const invalid = new AccountConfigError("Set ACCOUNT_API_BASE_URL to an HTTPS base URL without credentials, query or fragment.");
@@ -66,6 +78,7 @@ export function accountConfig(env: NodeJS.ProcessEnv): AccountConfig | undefined
 export function loadAccountConfig(): AccountConfig | undefined {
   // Keep the destination and credentials together when switching profiles.
   if (process.env.ACCOUNT_API_BASE_URL || process.env.ACCOUNT_API_HEADERS) return accountConfig(process.env);
+
   const path = fileURLToPath(new URL("../../.env.account", import.meta.url));
   const file = dotenv.config({ path, processEnv: {} });
   if (file.error && (file.error as NodeJS.ErrnoException).code !== "ENOENT") {
