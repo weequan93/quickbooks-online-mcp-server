@@ -69,13 +69,16 @@ afterEach(async () => {
 });
 
 async function call(name: string, params: object) {
-  return CallToolResultSchema.parse(await client.callTool({ name, arguments: { params } }));
+  const result = CallToolResultSchema.parse(await client.callTool({ name, arguments: { params } }));
+  const first = result.content[0];
+  if (first?.type !== "text") throw new Error("Expected a text response");
+  return { ...result, text: first.text };
 }
 
 async function resultData(name: string, params: object) {
   const result = await call(name, params);
   expect(result.isError).toBeFalsy();
-  return JSON.parse(String(result.content[0].text));
+  return JSON.parse(String(result.text));
 }
 
 describe("account tool startup", () => {
@@ -106,7 +109,7 @@ describe("account tool startup", () => {
       expect(await resultData(find, { response: lookup })).toEqual(lookup);
       const read = await call(list, feedInput);
       expect(read.isError).toBe(true);
-      expect(read.content[0].text).toContain(selection.offlineReason);
+      expect(read.text).toContain(selection.offlineReason);
       expect(JSON.stringify([log.mock.calls, tools, selection, read])).not.toMatch(/private-path|private-value|Invalid ACCOUNT_API_HEADERS/);
       expect(prompts).toHaveLength(0);
       expect(requests).toHaveLength(0);
@@ -181,7 +184,10 @@ describe("historical reconciliation tools", () => {
     expect(tools.map(t => t.name)).toEqual([list, find, batch, single, receipt]);
     expect(tools.map(t => t.annotations?.readOnlyHint)).toEqual([true, true, false, false, false]);
     expect(tools.map(t => t.annotations?.destructiveHint)).toEqual([false, false, true, true, true]);
-    expect(JSON.stringify(tools)).not.toMatch(/test-key|test:pass|previewId|approvalId|requestId|cursor|execution|importId/i);
+    // The SDK supplies execution.taskSupport on the tool itself. Execution
+    // controls must still be absent from the account service inputs.
+    expect(JSON.stringify(tools)).not.toMatch(/test-key|test:pass|previewId|approvalId|requestId|cursor|importId/i);
+    expect(JSON.stringify(tools.map(t => t.inputSchema))).not.toMatch(/execution/i);
   });
 
   it("uses the five feed fields and inclusive ranges despite a changing total, then filters dates locally", async () => {
@@ -277,7 +283,7 @@ describe("historical reconciliation tools", () => {
       [single, { request: { olbTxns: [{ selectedMatches: { matchedTxns: [{ paymentAmount: "42.5" }] } }] } }],
       [receipt, { ...correctionEvidence, execution: { mode: "apply" } }],
     ] as const;
-    for (const [name, params] of bad) await expect(call(name, params)).rejects.toThrow(/Invalid arguments/);
+    for (const [name, params] of bad) await expect(call(name, params)).resolves.toMatchObject({ isError: true, text: expect.stringContaining("Invalid arguments") });
     for (const row of [{}, { olbTxnDate: "unknown" }]) {
       expect((await call(list, { pages: [{ items: [row] }], startDate: "2030-01-01" })).isError).toBe(true);
     }
@@ -300,7 +306,7 @@ describe("historical reconciliation tools", () => {
       expect((await call(list, feedInput)).isError).toBe(true);
     }
     const overflow = await call(list, { ...feedInput, startIndex: Number.MAX_SAFE_INTEGER });
-    expect(overflow.content[0].text).toMatch(/range is too large/i);
+    expect(overflow.text).toMatch(/range is too large/i);
     responses.push(Response.json({ items: [] }));
     expect((await call(find, lookupInput)).isError).toBe(true);
   });
@@ -376,7 +382,7 @@ describe("independent account service writes", () => {
     const result = await call(name, { request });
     expect(result.isError).toBe(false);
     expect(result.structuredContent).toEqual({ status: 201, body });
-    expect(JSON.parse(String(result.content[0].text))).toEqual({ status: 201, body });
+    expect(JSON.parse(String(result.text))).toEqual({ status: 201, body });
     expect(requests).toHaveLength(1);
     const [sent] = requests;
     expect(sent.method).toBe("POST");
@@ -411,7 +417,7 @@ describe("independent account service writes", () => {
       for (const [name, , request] of operations) {
         const result = await call(name, { request });
         expect(result.isError).toBe(true);
-        expect(result.content[0].text).toMatch(/No request was sent/);
+        expect(result.text).toMatch(/No request was sent/);
       }
       expect(requests).toHaveLength(0);
     });
@@ -466,19 +472,19 @@ describe("independent account service writes", () => {
     await connect(false, service, "accept");
     const result = await call(single, selectionEvidence);
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toMatch(/outcome unknown/i);
+    expect(result.text).toMatch(/outcome unknown/i);
     expect(requests).toHaveLength(1);
   });
 
   it("limits receipt requests to sparse deposit corrections and preserves the batch and single limits", async () => {
     await connect(false, service, "accept");
     for (const request of [{ ...receiptRequest, sparse: false }, { ...receiptRequest, TotalAmt: 1 }, { sparse: true }]) {
-      await expect(call(receipt, { request })).rejects.toThrow(/Invalid arguments/);
+      await expect(call(receipt, { request })).resolves.toMatchObject({ isError: true, text: expect.stringContaining("Invalid arguments") });
     }
     await expect(call(single, { request: { olbTxns: Array(2).fill(singleRequest.olbTxns[0]) } }))
-      .rejects.toThrow(/Invalid arguments/);
+      .resolves.toMatchObject({ isError: true, text: expect.stringContaining("Invalid arguments") });
     await expect(call(batch, { request: { txnList: { olbTxns: Array(21).fill(batchRequest.txnList.olbTxns[0]) } } }))
-      .rejects.toThrow(/Invalid arguments/);
+      .resolves.toMatchObject({ isError: true, text: expect.stringContaining("Invalid arguments") });
     expect(prompts).toHaveLength(0);
     expect(requests).toHaveLength(0);
   });

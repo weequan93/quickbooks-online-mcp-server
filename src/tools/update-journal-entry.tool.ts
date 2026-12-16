@@ -2,20 +2,17 @@ import { updateQuickbooksJournalEntry } from "../handlers/update-quickbooks-jour
 import { ToolDefinition } from "../types/tool-definition.js";
 import { z } from "zod";
 
-// Define the tool metadata
 const toolName = "update_journal_entry";
-const toolDescription = "Update a journal entry in QuickBooks Online.";
+const toolDescription =
+  "Updates a journal entry in QuickBooks Online. Changes only the fields you send in `patch`; other fields are kept. A `Line` array replaces all lines. Nested objects (e.g. BillAddr, ShipAddr, PrimaryEmailAddr) replace the whole object — send all of its sub-fields.";
 
-// Define the expected input schema for updating a journal entry
 const toolSchema = z.object({
-  journalEntry: z.any(),
+  journal_entry_id: z.string().min(1),
+  patch: z.record(z.any()),
 });
 
-type ToolParams = z.infer<typeof toolSchema>;
-
-// Define the tool handler
-const toolHandler = async (args: any) => {
-  const response = await updateQuickbooksJournalEntry(args.params.journalEntry);
+const toolHandler = async ({ params }: any) => {
+  const response = await updateQuickbooksJournalEntry(params);
 
   if (response.isError) {
     return {
@@ -38,4 +35,4 @@ export const UpdateJournalEntryTool: ToolDefinition<typeof toolSchema> = {
   description: toolDescription,
   schema: toolSchema,
   handler: toolHandler,
-}; 
+};

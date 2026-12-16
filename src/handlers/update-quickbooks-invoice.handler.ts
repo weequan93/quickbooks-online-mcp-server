@@ -1,6 +1,7 @@
-import { quickbooksClient } from "../clients/quickbooks-client.js";
+import { QuickbooksClient } from "../clients/quickbooks-client.js";
 import { ToolResponse } from "../types/tool-response.js";
 import { formatError } from "../helpers/format-error.js";
+import { buildSparsePayload } from "../helpers/sparse-patch.js";
 
 export interface UpdateInvoiceInput {
   invoice_id: string;
@@ -9,15 +10,14 @@ export interface UpdateInvoiceInput {
 
 export async function updateQuickbooksInvoice({ invoice_id, patch }: UpdateInvoiceInput): Promise<ToolResponse<any>> {
   try {
-    await quickbooksClient.authenticate();
-    const quickbooks = quickbooksClient.getQuickbooks();
+    const quickbooks = await QuickbooksClient.getInstance();
 
     // Need SyncToken; fetch existing invoice first
     const existing: any = await new Promise((res, rej) => {
       (quickbooks as any).getInvoice(invoice_id, (e: any, inv: any) => (e ? rej(e) : res(inv)));
     });
 
-    const updatePayload = { ...existing, ...patch, Id: invoice_id, sparse: true };
+    const updatePayload = buildSparsePayload(invoice_id, existing, patch);
 
     return new Promise((resolve) => {
       (quickbooks as any).updateInvoice(updatePayload, (err: any, updated: any) => {

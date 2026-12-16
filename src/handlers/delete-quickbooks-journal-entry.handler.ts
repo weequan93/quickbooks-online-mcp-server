@@ -1,38 +1,27 @@
-import { quickbooksClient } from "../clients/quickbooks-client.js";
+import { QuickbooksClient } from "../clients/quickbooks-client.js";
 import { ToolResponse } from "../types/tool-response.js";
 import { formatError } from "../helpers/format-error.js";
+import { promisify, runConfirmedAction, summarizeRecord } from "../helpers/confirm-flow.js";
 
 /**
- * Delete (make inactive) a journal entry in QuickBooks Online
- * @param idOrEntity The journal entry ID or entity to delete
+ * Permanently delete a journal entry (two-step: summary + code, then delete).
  */
-export async function deleteQuickbooksJournalEntry(idOrEntity: any): Promise<ToolResponse<any>> {
+export async function deleteQuickbooksJournalEntry(input: {
+  id: string;
+  confirmation_code?: string;
+}): Promise<ToolResponse<any>> {
   try {
-    await quickbooksClient.authenticate();
-    const quickbooks = quickbooksClient.getQuickbooks();
-
-    return new Promise((resolve) => {
-      quickbooks.deleteJournalEntry(idOrEntity, (err: any, journalEntry: any) => {
-        if (err) {
-          resolve({
-            result: null,
-            isError: true,
-            error: formatError(err),
-          });
-        } else {
-          resolve({
-            result: journalEntry,
-            isError: false,
-            error: null,
-          });
-        }
-      });
+    const quickbooks: any = await QuickbooksClient.getInstance();
+    return runConfirmedAction({
+      entity: "journalEntry",
+      id: input.id,
+      confirmationCode: input.confirmation_code,
+      action: "delete",
+      fetch: (id) => promisify((cb) => quickbooks.getJournalEntry(id, cb)),
+      summarize: (r) => summarizeRecord("Journal entry", r, "permanently deleted"),
+      perform: (r) => promisify((cb) => quickbooks.deleteJournalEntry(r, cb)),
     });
   } catch (error) {
-    return {
-      result: null,
-      isError: true,
-      error: formatError(error),
-    };
+    return { result: null, isError: true, error: formatError(error) };
   }
-} 
+}

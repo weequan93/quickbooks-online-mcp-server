@@ -1,4 +1,4 @@
-import { quickbooksClient } from "../clients/quickbooks-client.js";
+import { QuickbooksClient } from "../clients/quickbooks-client.js";
 import { ToolResponse } from "../types/tool-response.js";
 import { formatError } from "../helpers/format-error.js";
 
@@ -7,6 +7,7 @@ export interface CreateTimeActivityInput {
   vendor_ref?: string;
   employee_ref?: string;
   customer_ref?: string;
+  class_ref?: string;
   item_ref?: string;
   hours?: number;
   minutes?: number;
@@ -20,8 +21,7 @@ export interface CreateTimeActivityInput {
 
 export async function createQuickbooksTimeActivity(data: CreateTimeActivityInput): Promise<ToolResponse<any>> {
   try {
-    await quickbooksClient.authenticate();
-    const quickbooks = quickbooksClient.getQuickbooks();
+    const quickbooks = await QuickbooksClient.getInstance();
 
     const payload: any = {
       NameOf: data.name_of,
@@ -30,6 +30,7 @@ export async function createQuickbooksTimeActivity(data: CreateTimeActivityInput
     if (data.vendor_ref) payload.VendorRef = { value: data.vendor_ref };
     if (data.employee_ref) payload.EmployeeRef = { value: data.employee_ref };
     if (data.customer_ref) payload.CustomerRef = { value: data.customer_ref };
+    if (data.class_ref) payload.ClassRef = { value: data.class_ref };
     if (data.item_ref) payload.ItemRef = { value: data.item_ref };
     if (data.hours !== undefined) payload.Hours = data.hours;
     if (data.minutes !== undefined) payload.Minutes = data.minutes;
@@ -50,3 +51,4 @@ export async function createQuickbooksTimeActivity(data: CreateTimeActivityInput
     return { result: null, isError: true, error: formatError(error) };
   }
 }
+

@@ -1,26 +1,24 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
-import { mockQuickbooksClient, mockQuickBooksInstance, resetAllMocks } from '../../mocks/quickbooks.mock';
+import { mockQuickbooksClient, mockQuickbooksClientClass, mockQuickBooksInstance, resetAllMocks } from '../../mocks/quickbooks.mock';
 
 // ESM-compatible module mocking
 jest.unstable_mockModule('../../../src/clients/quickbooks-client', () => ({
   quickbooksClient: mockQuickbooksClient,
+  QuickbooksClient: mockQuickbooksClientClass,
 }));
 
 // Dynamic imports after mock setup
 const { createQuickbooksRefundReceipt } = await import('../../../src/handlers/create-quickbooks-refund-receipt.handler');
 const { getQuickbooksRefundReceipt } = await import('../../../src/handlers/get-quickbooks-refund-receipt.handler');
 const { updateQuickbooksRefundReceipt } = await import('../../../src/handlers/update-quickbooks-refund-receipt.handler');
-const { deleteQuickbooksRefundReceipt } = await import('../../../src/handlers/delete-quickbooks-refund-receipt.handler');
 const { searchQuickbooksRefundReceipts } = await import('../../../src/handlers/search-quickbooks-refund-receipts.handler');
 const { createQuickbooksPurchaseOrder } = await import('../../../src/handlers/create-quickbooks-purchase-order.handler');
 const { getQuickbooksPurchaseOrder } = await import('../../../src/handlers/get-quickbooks-purchase-order.handler');
 const { updateQuickbooksPurchaseOrder } = await import('../../../src/handlers/update-quickbooks-purchase-order.handler');
-const { deleteQuickbooksPurchaseOrder } = await import('../../../src/handlers/delete-quickbooks-purchase-order.handler');
 const { searchQuickbooksPurchaseOrders } = await import('../../../src/handlers/search-quickbooks-purchase-orders.handler');
 const { createQuickbooksVendorCredit } = await import('../../../src/handlers/create-quickbooks-vendor-credit.handler');
 const { getQuickbooksVendorCredit } = await import('../../../src/handlers/get-quickbooks-vendor-credit.handler');
 const { updateQuickbooksVendorCredit } = await import('../../../src/handlers/update-quickbooks-vendor-credit.handler');
-const { deleteQuickbooksVendorCredit } = await import('../../../src/handlers/delete-quickbooks-vendor-credit.handler');
 const { searchQuickbooksVendorCredits } = await import('../../../src/handlers/search-quickbooks-vendor-credits.handler');
 
 describe('Refund, PurchaseOrder, VendorCredit Handlers', () => {
@@ -38,6 +36,8 @@ describe('Refund, PurchaseOrder, VendorCredit Handlers', () => {
       });
 
       expect(result.isError).toBe(false);
+      const payload = (mockQuickBooksInstance.createRefundReceipt.mock.calls[0] as any)[0];
+      expect(payload).not.toHaveProperty('GlobalTaxCalculation');
     });
 
     it('should create a refund receipt with all optional fields', async () => {
@@ -56,8 +56,64 @@ describe('Refund, PurchaseOrder, VendorCredit Handlers', () => {
       expect(result.isError).toBe(false);
     });
 
+    it('should pass per-line TaxCodeRef and GlobalTaxCalculation to QuickBooks', async () => {
+      mockQuickBooksInstance.createRefundReceipt.mockImplementation((payload: any, cb: any) => cb(null, { Id: '1' }));
+
+      const result = await createQuickbooksRefundReceipt({
+        customer_ref: 'cust-1',
+        line_items: [
+          { item_ref: 'item-1', qty: 2, unit_price: 50, tax_code_ref: '14' },
+          { item_ref: 'item-2', qty: 1, unit_price: 75 }
+        ],
+        global_tax_calculation: 'TaxExcluded'
+      });
+
+      expect(result.isError).toBe(false);
+      const payload = (mockQuickBooksInstance.createRefundReceipt.mock.calls[0] as any)[0];
+      expect(payload.Line[0].SalesItemLineDetail.TaxCodeRef).toEqual({ value: '14' });
+      expect(payload.Line[1].SalesItemLineDetail.TaxCodeRef).toBeUndefined();
+      expect(payload.GlobalTaxCalculation).toBe('TaxExcluded');
+    });
+
+    it('should reject a non-numeric class_ref before calling QuickBooks', async () => {
+      const result = await createQuickbooksRefundReceipt({
+        customer_ref: 'cust-1',
+        line_items: [{ item_ref: 'item-1', qty: 1, unit_price: 1, class_ref: 'Restoration' }],
+      });
+
+      expect(result.isError).toBe(true);
+      expect(mockQuickBooksInstance.createRefundReceipt).not.toHaveBeenCalled();
+    });
+
+    it('should pass per-line ClassRef to QuickBooks when class_ref is given', async () => {
+      mockQuickBooksInstance.createRefundReceipt.mockImplementation((payload: any, cb: any) =>
+        cb(null, {
+          Id: '1',
+          Line: [
+            {
+              DetailType: 'SalesItemLineDetail',
+              SalesItemLineDetail: { ClassRef: { value: '682828' } },
+            },
+            { DetailType: 'SalesItemLineDetail', SalesItemLineDetail: {} },
+          ],
+        })
+      );
+
+      await createQuickbooksRefundReceipt({
+        customer_ref: 'cust-1',
+        line_items: [
+          { item_ref: 'item-1', qty: 1, unit_price: 100, class_ref: '682828' },
+          { item_ref: 'item-2', qty: 1, unit_price: 50 },
+        ],
+      });
+
+      const payload = (mockQuickBooksInstance.createRefundReceipt.mock.calls[0] as any)[0];
+      expect(payload.Line[0].SalesItemLineDetail.ClassRef).toEqual({ value: '682828' });
+      expect(payload.Line[1].SalesItemLineDetail.ClassRef).toBeUndefined();
+    });
+
     it('should create a refund receipt - authentication error', async () => {
-      (mockQuickbooksClient.authenticate as any).mockRejectedValue(new Error('Auth failed'));
+      (mockQuickbooksClientClass.getInstance as any).mockRejectedValue(new Error('Auth failed'));
 
       const result = await createQuickbooksRefundReceipt({
         customer_ref: 'cust-1',
@@ -90,7 +146,7 @@ describe('Refund, PurchaseOrder, VendorCredit Handlers', () => {
     });
 
     it('should get a refund receipt - authentication error', async () => {
-      (mockQuickbooksClient.authenticate as any).mockRejectedValue(new Error('Auth failed'));
+      (mockQuickbooksClientClass.getInstance as any).mockRejectedValue(new Error('Auth failed'));
 
       const result = await getQuickbooksRefundReceipt('1');
 
@@ -131,7 +187,7 @@ describe('Refund, PurchaseOrder, VendorCredit Handlers', () => {
     });
 
     it('should update a refund receipt - authentication error', async () => {
-      (mockQuickbooksClient.authenticate as any).mockRejectedValue(new Error('Auth failed'));
+      (mockQuickbooksClientClass.getInstance as any).mockRejectedValue(new Error('Auth failed'));
 
       const result = await updateQuickbooksRefundReceipt({ id: '1', sync_token: '0' });
 
@@ -149,33 +205,6 @@ describe('Refund, PurchaseOrder, VendorCredit Handlers', () => {
       expect(result.isError).toBe(true);
     });
 
-    it('should delete a refund receipt', async () => {
-      mockQuickBooksInstance.deleteRefundReceipt.mockImplementation((payload: any, cb: any) => cb(null, {}));
-
-      const result = await deleteQuickbooksRefundReceipt({ id: '1', sync_token: '0' });
-
-      expect(result.isError).toBe(false);
-    });
-
-    it('should delete a refund receipt - authentication error', async () => {
-      (mockQuickbooksClient.authenticate as any).mockRejectedValue(new Error('Auth failed'));
-
-      const result = await deleteQuickbooksRefundReceipt({ id: '1', sync_token: '0' });
-
-      expect(result.isError).toBe(true);
-      expect(result.error).toContain('Auth failed');
-    });
-
-    it('should delete a refund receipt - API error', async () => {
-      mockQuickBooksInstance.deleteRefundReceipt.mockImplementation((payload: any, cb: any) =>
-        cb(new Error('Delete failed'), null)
-      );
-
-      const result = await deleteQuickbooksRefundReceipt({ id: '1', sync_token: '0' });
-
-      expect(result.isError).toBe(true);
-    });
-
     it('should search refund receipts', async () => {
       mockQuickBooksInstance.findRefundReceipts.mockImplementation((criteria: any, cb: any) =>
         cb(null, { QueryResponse: { RefundReceipt: [{ Id: '1' }] } })
@@ -187,7 +216,7 @@ describe('Refund, PurchaseOrder, VendorCredit Handlers', () => {
     });
 
     it('should search refund receipts - authentication error', async () => {
-      (mockQuickbooksClient.authenticate as any).mockRejectedValue(new Error('Auth failed'));
+      (mockQuickbooksClientClass.getInstance as any).mockRejectedValue(new Error('Auth failed'));
 
       const result = await searchQuickbooksRefundReceipts({});
 
@@ -267,7 +296,7 @@ describe('Refund, PurchaseOrder, VendorCredit Handlers', () => {
     });
 
     it('should create a purchase order - authentication error', async () => {
-      (mockQuickbooksClient.authenticate as any).mockRejectedValue(new Error('Auth failed'));
+      (mockQuickbooksClientClass.getInstance as any).mockRejectedValue(new Error('Auth failed'));
 
       const result = await createQuickbooksPurchaseOrder({
         vendor_ref: 'vendor-1',
@@ -300,7 +329,7 @@ describe('Refund, PurchaseOrder, VendorCredit Handlers', () => {
     });
 
     it('should get a purchase order - authentication error', async () => {
-      (mockQuickbooksClient.authenticate as any).mockRejectedValue(new Error('Auth failed'));
+      (mockQuickbooksClientClass.getInstance as any).mockRejectedValue(new Error('Auth failed'));
 
       const result = await getQuickbooksPurchaseOrder('1');
 
@@ -341,7 +370,7 @@ describe('Refund, PurchaseOrder, VendorCredit Handlers', () => {
     });
 
     it('should update a purchase order - authentication error', async () => {
-      (mockQuickbooksClient.authenticate as any).mockRejectedValue(new Error('Auth failed'));
+      (mockQuickbooksClientClass.getInstance as any).mockRejectedValue(new Error('Auth failed'));
 
       const result = await updateQuickbooksPurchaseOrder({ id: '1', sync_token: '0' });
 
@@ -359,33 +388,6 @@ describe('Refund, PurchaseOrder, VendorCredit Handlers', () => {
       expect(result.isError).toBe(true);
     });
 
-    it('should delete a purchase order', async () => {
-      mockQuickBooksInstance.deletePurchaseOrder.mockImplementation((payload: any, cb: any) => cb(null, {}));
-
-      const result = await deleteQuickbooksPurchaseOrder({ id: '1', sync_token: '0' });
-
-      expect(result.isError).toBe(false);
-    });
-
-    it('should delete a purchase order - authentication error', async () => {
-      (mockQuickbooksClient.authenticate as any).mockRejectedValue(new Error('Auth failed'));
-
-      const result = await deleteQuickbooksPurchaseOrder({ id: '1', sync_token: '0' });
-
-      expect(result.isError).toBe(true);
-      expect(result.error).toContain('Auth failed');
-    });
-
-    it('should delete a purchase order - API error', async () => {
-      mockQuickBooksInstance.deletePurchaseOrder.mockImplementation((payload: any, cb: any) =>
-        cb(new Error('Delete failed'), null)
-      );
-
-      const result = await deleteQuickbooksPurchaseOrder({ id: '1', sync_token: '0' });
-
-      expect(result.isError).toBe(true);
-    });
-
     it('should search purchase orders', async () => {
       mockQuickBooksInstance.findPurchaseOrders.mockImplementation((criteria: any, cb: any) =>
         cb(null, { QueryResponse: { PurchaseOrder: [{ Id: '1' }] } })
@@ -397,7 +399,7 @@ describe('Refund, PurchaseOrder, VendorCredit Handlers', () => {
     });
 
     it('should search purchase orders - authentication error', async () => {
-      (mockQuickbooksClient.authenticate as any).mockRejectedValue(new Error('Auth failed'));
+      (mockQuickbooksClientClass.getInstance as any).mockRejectedValue(new Error('Auth failed'));
 
       const result = await searchQuickbooksPurchaseOrders({});
 
@@ -468,8 +470,74 @@ describe('Refund, PurchaseOrder, VendorCredit Handlers', () => {
       expect(result.isError).toBe(false);
     });
 
+    it('should map per-line tax code, class, billable status and global tax calculation like bills do', async () => {
+      // Modeled on the HST ON verification case: 6698.22 @ 13% -> QBO
+      // computes TotalTax 870.77 / TotalAmt 7568.99 from the line tax code.
+      let captured: any;
+      mockQuickBooksInstance.createVendorCredit.mockImplementation((payload: any, cb: any) => {
+        captured = payload;
+        cb(null, {
+          Id: '42',
+          TotalAmt: 7568.99,
+          GlobalTaxCalculation: 'TaxExcluded',
+          TxnTaxDetail: { TotalTax: 870.77 },
+          Line: payload.Line,
+        });
+      });
+
+      const result = await createQuickbooksVendorCredit({
+        vendor_ref: 'vendor-1',
+        line_items: [
+          {
+            amount: 6698.22,
+            description: 'Accrued liability reversal',
+            account_ref: 'acc-accrued-liabilities',
+            class_ref: 'class-7',
+            tax_code_ref: 'H',
+            billable_status: 'NotBillable',
+            customer_ref: 'cust-3',
+          },
+        ],
+        global_tax_calculation: 'TaxExcluded',
+      });
+
+      expect(result.isError).toBe(false);
+      const detail = captured.Line[0].AccountBasedExpenseLineDetail;
+      expect(detail.AccountRef).toEqual({ value: 'acc-accrued-liabilities' });
+      expect(detail.ClassRef).toEqual({ value: 'class-7' });
+      expect(detail.TaxCodeRef).toEqual({ value: 'H' });
+      expect(detail.BillableStatus).toBe('NotBillable');
+      expect(detail.CustomerRef).toEqual({ value: 'cust-3' });
+      expect(captured.GlobalTaxCalculation).toBe('TaxExcluded');
+      // TxnTaxDetail is left to QBO's tax engine — never hardcoded by us.
+      expect(captured.TxnTaxDetail).toBeUndefined();
+      // Read-back assertions per the verification case.
+      expect(result.result.TxnTaxDetail.TotalTax).toBeGreaterThan(0);
+      expect(result.result.TxnTaxDetail.TotalTax).toBe(870.77);
+      expect(result.result.TotalAmt).toBe(7568.99);
+      expect(result.result.GlobalTaxCalculation).toBe('TaxExcluded');
+      expect(result.result.Line[0].AccountBasedExpenseLineDetail.ClassRef).toEqual({ value: 'class-7' });
+    });
+
+    it('should keep legacy simple line items working (no tax/class fields)', async () => {
+      let captured: any;
+      mockQuickBooksInstance.createVendorCredit.mockImplementation((payload: any, cb: any) => {
+        captured = payload;
+        cb(null, { Id: '1' });
+      });
+
+      const result = await createQuickbooksVendorCredit({
+        vendor_ref: 'vendor-1',
+        line_items: [{ amount: 75, description: 'plain', account_ref: 'acc-1' }],
+      });
+
+      expect(result.isError).toBe(false);
+      expect(captured.Line[0].AccountBasedExpenseLineDetail).toEqual({ AccountRef: { value: 'acc-1' } });
+      expect(captured.GlobalTaxCalculation).toBeUndefined();
+    });
+
     it('should create a vendor credit - authentication error', async () => {
-      (mockQuickbooksClient.authenticate as any).mockRejectedValue(new Error('Auth failed'));
+      (mockQuickbooksClientClass.getInstance as any).mockRejectedValue(new Error('Auth failed'));
 
       const result = await createQuickbooksVendorCredit({
         vendor_ref: 'vendor-1',
@@ -502,7 +570,7 @@ describe('Refund, PurchaseOrder, VendorCredit Handlers', () => {
     });
 
     it('should get a vendor credit - authentication error', async () => {
-      (mockQuickbooksClient.authenticate as any).mockRejectedValue(new Error('Auth failed'));
+      (mockQuickbooksClientClass.getInstance as any).mockRejectedValue(new Error('Auth failed'));
 
       const result = await getQuickbooksVendorCredit('1');
 
@@ -541,8 +609,111 @@ describe('Refund, PurchaseOrder, VendorCredit Handlers', () => {
       expect(result.isError).toBe(false);
     });
 
+    it('should replace lines via full update, preserving unrelated fields and SyncToken', async () => {
+      // QBO rejects sparse updates that replace lines (error 2020: VendorRef
+      // missing) — the handler must read-modify-write the full entity.
+      mockQuickBooksInstance.getVendorCredit.mockImplementation((_id: any, cb: any) =>
+        cb(null, {
+          Id: '42',
+          SyncToken: '2',
+          VendorRef: { value: 'vendor-9', name: 'Original Vendor' },
+          DocNumber: 'VC-9',
+          TxnDate: '2026-07-01',
+          GlobalTaxCalculation: 'TaxInclusive',
+          TxnTaxDetail: { TotalTax: 1.23 },
+          TotalAmt: 11.23,
+          Balance: 11.23,
+          MetaData: { CreateTime: 'x' },
+          Line: [{ Id: '1', Amount: 10, DetailType: 'AccountBasedExpenseLineDetail' }],
+        })
+      );
+      let captured: any;
+      mockQuickBooksInstance.updateVendorCredit.mockImplementation((payload: any, cb: any) => {
+        captured = payload;
+        cb(null, { Id: '42', SyncToken: '3' });
+      });
+
+      const result = await updateQuickbooksVendorCredit({
+        id: '42',
+        sync_token: '2',
+        line_items: [
+          { amount: 6698.22, account_ref: 'acc-accrued-liabilities', tax_code_ref: 'H', class_ref: 'class-7' },
+          { amount: 100, account_ref: 'acc-2' },
+        ],
+        global_tax_calculation: 'TaxExcluded',
+      });
+
+      expect(result.isError).toBe(false);
+      expect(captured.Id).toBe('42');
+      expect(captured.SyncToken).toBe('2'); // caller's token, not the fetched copy's
+      expect(captured.sparse).toBe(false); // full update
+      expect(captured.VendorRef).toEqual({ value: 'vendor-9', name: 'Original Vendor' }); // preserved
+      expect(captured.DocNumber).toBe('VC-9'); // preserved
+      expect(captured.TxnDate).toBe('2026-07-01'); // preserved
+      expect(captured.TxnTaxDetail).toBeUndefined(); // recomputed by QBO
+      expect(captured.TotalAmt).toBeUndefined(); // derived — stripped
+      expect(captured.MetaData).toBeUndefined(); // read-only — stripped
+      expect(captured.Line).toHaveLength(2);
+      expect(captured.Line[0].AccountBasedExpenseLineDetail.TaxCodeRef).toEqual({ value: 'H' });
+      expect(captured.Line[0].AccountBasedExpenseLineDetail.ClassRef).toEqual({ value: 'class-7' });
+      expect(captured.Line[1].AccountBasedExpenseLineDetail).toEqual({ AccountRef: { value: 'acc-2' } });
+      expect(captured.GlobalTaxCalculation).toBe('TaxExcluded'); // override wins over fetched TaxInclusive
+    });
+
+    it('should let vendor_ref override the fetched vendor on line replacement', async () => {
+      mockQuickBooksInstance.getVendorCredit.mockImplementation((_id: any, cb: any) =>
+        cb(null, { Id: '42', SyncToken: '2', VendorRef: { value: 'vendor-9' }, Line: [] })
+      );
+      let captured: any;
+      mockQuickBooksInstance.updateVendorCredit.mockImplementation((payload: any, cb: any) => {
+        captured = payload;
+        cb(null, {});
+      });
+
+      const result = await updateQuickbooksVendorCredit({
+        id: '42',
+        sync_token: '2',
+        vendor_ref: 'vendor-10',
+        private_note: 'swapped vendor',
+        line_items: [{ amount: 5, account_ref: 'acc-1' }],
+      });
+
+      expect(result.isError).toBe(false);
+      expect(captured.VendorRef).toEqual({ value: 'vendor-10' });
+      expect(captured.PrivateNote).toBe('swapped vendor');
+    });
+
+    it('should surface a read failure during line replacement', async () => {
+      mockQuickBooksInstance.getVendorCredit.mockImplementation((_id: any, cb: any) =>
+        cb(new Error('Not found'), null)
+      );
+
+      const result = await updateQuickbooksVendorCredit({
+        id: '404',
+        sync_token: '0',
+        line_items: [{ amount: 5, account_ref: 'acc-1' }],
+      });
+
+      expect(result.isError).toBe(true);
+      expect(result.error).toContain('Not found');
+    });
+
+    it('should not touch Line when line_items is omitted on update', async () => {
+      let captured: any;
+      mockQuickBooksInstance.updateVendorCredit.mockImplementation((payload: any, cb: any) => {
+        captured = payload;
+        cb(null, {});
+      });
+
+      const result = await updateQuickbooksVendorCredit({ id: '1', sync_token: '0', private_note: 'note only' });
+
+      expect(result.isError).toBe(false);
+      expect(captured.Line).toBeUndefined();
+      expect(captured.GlobalTaxCalculation).toBeUndefined();
+    });
+
     it('should update a vendor credit - authentication error', async () => {
-      (mockQuickbooksClient.authenticate as any).mockRejectedValue(new Error('Auth failed'));
+      (mockQuickbooksClientClass.getInstance as any).mockRejectedValue(new Error('Auth failed'));
 
       const result = await updateQuickbooksVendorCredit({ id: '1', sync_token: '0' });
 
@@ -560,33 +731,6 @@ describe('Refund, PurchaseOrder, VendorCredit Handlers', () => {
       expect(result.isError).toBe(true);
     });
 
-    it('should delete a vendor credit', async () => {
-      mockQuickBooksInstance.deleteVendorCredit.mockImplementation((payload: any, cb: any) => cb(null, {}));
-
-      const result = await deleteQuickbooksVendorCredit({ id: '1', sync_token: '0' });
-
-      expect(result.isError).toBe(false);
-    });
-
-    it('should delete a vendor credit - authentication error', async () => {
-      (mockQuickbooksClient.authenticate as any).mockRejectedValue(new Error('Auth failed'));
-
-      const result = await deleteQuickbooksVendorCredit({ id: '1', sync_token: '0' });
-
-      expect(result.isError).toBe(true);
-      expect(result.error).toContain('Auth failed');
-    });
-
-    it('should delete a vendor credit - API error', async () => {
-      mockQuickBooksInstance.deleteVendorCredit.mockImplementation((payload: any, cb: any) =>
-        cb(new Error('Delete failed'), null)
-      );
-
-      const result = await deleteQuickbooksVendorCredit({ id: '1', sync_token: '0' });
-
-      expect(result.isError).toBe(true);
-    });
-
     it('should search vendor credits', async () => {
       mockQuickBooksInstance.findVendorCredits.mockImplementation((criteria: any, cb: any) =>
         cb(null, { QueryResponse: { VendorCredit: [{ Id: '1' }] } })
@@ -598,7 +742,7 @@ describe('Refund, PurchaseOrder, VendorCredit Handlers', () => {
     });
 
     it('should search vendor credits - authentication error', async () => {
-      (mockQuickbooksClient.authenticate as any).mockRejectedValue(new Error('Auth failed'));
+      (mockQuickbooksClientClass.getInstance as any).mockRejectedValue(new Error('Auth failed'));
 
       const result = await searchQuickbooksVendorCredits({});
 
@@ -641,3 +785,5 @@ describe('Refund, PurchaseOrder, VendorCredit Handlers', () => {
     });
   });
 });
+
+

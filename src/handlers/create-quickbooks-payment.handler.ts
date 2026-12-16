@@ -1,4 +1,4 @@
-import { quickbooksClient } from "../clients/quickbooks-client.js";
+import { QuickbooksClient } from "../clients/quickbooks-client.js";
 import { ToolResponse } from "../types/tool-response.js";
 import { formatError } from "../helpers/format-error.js";
 
@@ -9,6 +9,9 @@ export interface CreatePaymentInput {
   deposit_to_account_ref?: string;
   txn_date?: string;
   private_note?: string;
+  payment_ref_num?: string;
+  currency_ref?: string;
+  exchange_rate?: number;
   line?: Array<{
     amount: number;
     linked_txn: Array<{
@@ -20,8 +23,7 @@ export interface CreatePaymentInput {
 
 export async function createQuickbooksPayment(data: CreatePaymentInput): Promise<ToolResponse<any>> {
   try {
-    await quickbooksClient.authenticate();
-    const quickbooks = quickbooksClient.getQuickbooks();
+    const quickbooks = await QuickbooksClient.getInstance();
 
     const paymentPayload: any = {
       CustomerRef: { value: data.customer_ref },
@@ -39,6 +41,15 @@ export async function createQuickbooksPayment(data: CreatePaymentInput): Promise
     }
     if (data.private_note) {
       paymentPayload.PrivateNote = data.private_note;
+    }
+    if (data.payment_ref_num) {
+      paymentPayload.PaymentRefNum = data.payment_ref_num;
+    }
+    if (data.currency_ref) {
+      paymentPayload.CurrencyRef = { value: data.currency_ref };
+    }
+    if (data.exchange_rate !== undefined) {
+      paymentPayload.ExchangeRate = data.exchange_rate;
     }
     if (data.line) {
       paymentPayload.Line = data.line.map((l) => ({
@@ -63,3 +74,4 @@ export async function createQuickbooksPayment(data: CreatePaymentInput): Promise
     return { result: null, isError: true, error: formatError(error) };
   }
 }
+

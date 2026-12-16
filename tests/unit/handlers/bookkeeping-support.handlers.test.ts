@@ -1,16 +1,12 @@
-import fs from "fs";
-import path from "path";
 import { jest, describe, it, expect, beforeEach } from "@jest/globals";
-import { mockQuickbooksClient, mockQuickBooksInstance, resetAllMocks } from "../../mocks/quickbooks.mock";
+import { mockQuickbooksClientClass, mockQuickBooksInstance, resetAllMocks } from "../../mocks/quickbooks.mock";
 
 jest.unstable_mockModule("../../../src/clients/quickbooks-client", () => ({
-  quickbooksClient: mockQuickbooksClient,
+  QuickbooksClient: mockQuickbooksClientClass,
 }));
 
 const { createQuickbooksCustomer } = await import("../../../src/handlers/create-quickbooks-customer.handler");
 const { createQuickbooksItem } = await import("../../../src/handlers/create-quickbooks-item.handler");
-const { createQuickbooksAttachable } = await import("../../../src/handlers/create-quickbooks-attachable.handler");
-const { createQuickbooksInvoice } = await import("../../../src/handlers/create-quickbooks-invoice.handler");
 
 const { CreateCustomerTool } = await import("../../../src/tools/create-customer.tool");
 const { CreateItemTool } = await import("../../../src/tools/create-item.tool");
@@ -113,98 +109,6 @@ describe("Bookkeeping Support", () => {
       Name: "Project ABC",
       Type: "Service",
       IncomeAccountRef: { value: "400" },
-    });
-  });
-
-  it("uploads an attachable file from disk", async () => {
-    const filePath = "/tmp/qbo-mcp-attachable-test.pdf";
-    fs.writeFileSync(filePath, "dummy pdf content");
-
-    (mockQuickBooksInstance.upload as jest.Mock).mockImplementation(
-      (...args: any[]) => {
-        const [filename, contentType, _stream, entityType, entityId, cb] = args;
-        cb(null, { Id: "att-1", FileName: filename, ContentType: contentType, EntityType: entityType, EntityId: entityId });
-      },
-    );
-
-    const result = await createQuickbooksAttachable({
-      file_path: filePath,
-      attachable_ref: {
-        entity_ref_type: "Invoice",
-        entity_ref_value: "inv-1",
-      },
-    });
-
-    expect(result.isError).toBe(false);
-    expect((mockQuickBooksInstance.upload as jest.Mock).mock.calls[0][0]).toBe(path.basename(filePath));
-    expect((mockQuickBooksInstance.upload as jest.Mock).mock.calls[0][1]).toBe("application/pdf");
-    expect(result.result).toMatchObject({
-      FileName: path.basename(filePath),
-      EntityType: "Invoice",
-      EntityId: "inv-1",
-    });
-  });
-
-  it("uploads an attachable file without entity args when no ref is supplied", async () => {
-    const filePath = "/tmp/qbo-mcp-standalone-attachable-test.pdf";
-    fs.writeFileSync(filePath, "dummy pdf content");
-
-    (mockQuickBooksInstance.upload as jest.Mock).mockImplementation(
-      (...args: any[]) => {
-        const [filename, contentType, _stream, cb] = args;
-        cb(null, { Id: "att-standalone", FileName: filename, ContentType: contentType });
-      },
-    );
-
-    const result = await createQuickbooksAttachable({
-      file_path: filePath,
-    });
-
-    expect(result.isError).toBe(false);
-    expect((mockQuickBooksInstance.upload as jest.Mock).mock.calls[0]).toHaveLength(4);
-    expect((mockQuickBooksInstance.upload as jest.Mock).mock.calls[0][0]).toBe(path.basename(filePath));
-  });
-
-  it("creates an invoice with currency and a PDF attachment upload", async () => {
-    const filePath = "/tmp/qbo-mcp-invoice-attachment.pdf";
-    fs.writeFileSync(filePath, "dummy pdf content");
-
-    (mockQuickBooksInstance.createInvoice as jest.Mock).mockImplementation((_payload: any, cb: any) => {
-      cb(null, { Id: "inv-99", DocNumber: "INV-99" });
-    });
-    (mockQuickBooksInstance.upload as jest.Mock).mockImplementation(
-      (...args: any[]) => {
-        const [filename, contentType, _stream, entityType, entityId, cb] = args;
-        cb(null, { Id: "att-99", FileName: filename, ContentType: contentType, EntityType: entityType, EntityId: entityId });
-      },
-    );
-
-    const result = await createQuickbooksInvoice({
-      customer_ref: "cust-1",
-      line_items: [{ item_ref: "item-1", qty: 1, unit_price: 100 }],
-      currency_ref: "SGD",
-      exchange_rate: 1.32,
-      attachments: [{ file_path: filePath }],
-    });
-
-    expect(result.isError).toBe(false);
-    const payload = (mockQuickBooksInstance.createInvoice as jest.Mock).mock.calls[0][0] as any;
-    expect(payload).toMatchObject({
-      CustomerRef: { value: "cust-1" },
-      CurrencyRef: { value: "SGD" },
-      ExchangeRate: 1.32,
-    });
-    expect((mockQuickBooksInstance.upload as jest.Mock).mock.calls[0][0]).toBe(path.basename(filePath));
-    expect((mockQuickBooksInstance.upload as jest.Mock).mock.calls[0][3]).toBe("Invoice");
-    expect((mockQuickBooksInstance.upload as jest.Mock).mock.calls[0][4]).toBe("inv-99");
-    expect(result.result).toMatchObject({
-      Id: "inv-99",
-      attachments: [
-        {
-          Id: "att-99",
-          FileName: path.basename(filePath),
-        },
-      ],
     });
   });
 

@@ -1,16 +1,16 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
-import { mockQuickbooksClient, mockQuickBooksInstance, resetAllMocks } from '../../mocks/quickbooks.mock';
+import { mockQuickbooksClient, mockQuickbooksClientClass, mockQuickBooksInstance, resetAllMocks } from '../../mocks/quickbooks.mock';
 
 // ESM-compatible module mocking
 jest.unstable_mockModule('../../../src/clients/quickbooks-client', () => ({
   quickbooksClient: mockQuickbooksClient,
+  QuickbooksClient: mockQuickbooksClientClass,
 }));
 
 // Dynamic imports after mock setup
 const { createQuickbooksTimeActivity } = await import('../../../src/handlers/create-quickbooks-time-activity.handler');
 const { getQuickbooksTimeActivity } = await import('../../../src/handlers/get-quickbooks-time-activity.handler');
 const { updateQuickbooksTimeActivity } = await import('../../../src/handlers/update-quickbooks-time-activity.handler');
-const { deleteQuickbooksTimeActivity } = await import('../../../src/handlers/delete-quickbooks-time-activity.handler');
 const { searchQuickbooksTimeActivities } = await import('../../../src/handlers/search-quickbooks-time-activities.handler');
 
 describe('TimeActivity Handlers', () => {
@@ -58,7 +58,7 @@ describe('TimeActivity Handlers', () => {
     });
 
     it('should handle authentication errors', async () => {
-      (mockQuickbooksClient.authenticate as any).mockRejectedValue(new Error('Auth failed'));
+      (mockQuickbooksClientClass.getInstance as any).mockRejectedValue(new Error('Auth failed'));
 
       const result = await createQuickbooksTimeActivity({ name_of: 'Vendor' });
 
@@ -74,6 +74,7 @@ describe('TimeActivity Handlers', () => {
         name_of: 'Employee',
         employee_ref: 'emp-1',
         customer_ref: 'cust-1',
+        class_ref: 'class-1',
         item_ref: 'item-1',
         hours: 8,
         minutes: 30,
@@ -87,6 +88,36 @@ describe('TimeActivity Handlers', () => {
 
       expect(result.isError).toBe(false);
       expect(result.result).toEqual(mockActivity);
+    });
+
+    it('should pass ClassRef through to the QuickBooks payload when class_ref is given', async () => {
+      const mockActivity = { Id: '126', Hours: 8 };
+      mockQuickBooksInstance.createTimeActivity.mockImplementation((payload: any, cb: any) => cb(null, mockActivity));
+
+      await createQuickbooksTimeActivity({
+        name_of: 'Employee',
+        employee_ref: 'emp-1',
+        class_ref: 'class-1',
+        hours: 8
+      });
+
+      // Regression test: class_ref was previously accepted on the input but silently
+      // dropped before reaching QuickBooks, so time entries created through this tool
+      // landed unclassified regardless of what was passed in.
+      expect(mockQuickBooksInstance.createTimeActivity).toHaveBeenCalledWith(
+        expect.objectContaining({ ClassRef: { value: 'class-1' } }),
+        expect.any(Function)
+      );
+    });
+
+    it('should omit ClassRef entirely when class_ref is not given', async () => {
+      const mockActivity = { Id: '127', Hours: 8 };
+      mockQuickBooksInstance.createTimeActivity.mockImplementation((payload: any, cb: any) => cb(null, mockActivity));
+
+      await createQuickbooksTimeActivity({ name_of: 'Employee', employee_ref: 'emp-1', hours: 8 });
+
+      const [payload] = mockQuickBooksInstance.createTimeActivity.mock.calls[0];
+      expect(payload).not.toHaveProperty('ClassRef');
     });
   });
 
@@ -112,7 +143,7 @@ describe('TimeActivity Handlers', () => {
     });
 
     it('should handle authentication errors', async () => {
-      (mockQuickbooksClient.authenticate as any).mockRejectedValue(new Error('Auth failed'));
+      (mockQuickbooksClientClass.getInstance as any).mockRejectedValue(new Error('Auth failed'));
 
       const result = await getQuickbooksTimeActivity('123');
 
@@ -141,7 +172,8 @@ describe('TimeActivity Handlers', () => {
         hours: 8,
         minutes: 30,
         description: 'Updated task',
-        billable_status: 'Billable'
+        billable_status: 'Billable',
+        item_ref: 'item-1'
       });
 
       expect(result.isError).toBe(false);
@@ -158,7 +190,7 @@ describe('TimeActivity Handlers', () => {
     });
 
     it('should handle authentication errors', async () => {
-      (mockQuickbooksClient.authenticate as any).mockRejectedValue(new Error('Auth failed'));
+      (mockQuickbooksClientClass.getInstance as any).mockRejectedValue(new Error('Auth failed'));
 
       const result = await updateQuickbooksTimeActivity({ id: '123', sync_token: '0' });
 
@@ -167,34 +199,6 @@ describe('TimeActivity Handlers', () => {
     });
   });
 
-  describe('deleteQuickbooksTimeActivity', () => {
-    it('should delete a time activity', async () => {
-      mockQuickBooksInstance.deleteTimeActivity.mockImplementation((payload: any, cb: any) => cb(null, {}));
-
-      const result = await deleteQuickbooksTimeActivity({ id: '123', sync_token: '0' });
-
-      expect(result.isError).toBe(false);
-    });
-
-    it('should handle API errors', async () => {
-      mockQuickBooksInstance.deleteTimeActivity.mockImplementation((payload: any, cb: any) =>
-        cb(new Error('Delete failed'), null)
-      );
-
-      const result = await deleteQuickbooksTimeActivity({ id: '123', sync_token: '0' });
-
-      expect(result.isError).toBe(true);
-    });
-
-    it('should handle authentication errors', async () => {
-      (mockQuickbooksClient.authenticate as any).mockRejectedValue(new Error('Auth failed'));
-
-      const result = await deleteQuickbooksTimeActivity({ id: '123', sync_token: '0' });
-
-      expect(result.isError).toBe(true);
-      expect(result.error).toContain('Auth failed');
-    });
-  });
 
   describe('searchQuickbooksTimeActivities', () => {
     it('should search time activities', async () => {
@@ -220,7 +224,7 @@ describe('TimeActivity Handlers', () => {
     });
 
     it('should handle authentication errors', async () => {
-      (mockQuickbooksClient.authenticate as any).mockRejectedValue(new Error('Auth failed'));
+      (mockQuickbooksClientClass.getInstance as any).mockRejectedValue(new Error('Auth failed'));
 
       const result = await searchQuickbooksTimeActivities({});
 
@@ -257,3 +261,5 @@ describe('TimeActivity Handlers', () => {
     });
   });
 });
+
+

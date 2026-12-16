@@ -1,7 +1,6 @@
-import { quickbooksClient } from "../clients/quickbooks-client.js";
+import { QuickbooksClient } from "../clients/quickbooks-client.js";
 import { ToolResponse } from "../types/tool-response.js";
 import { formatError } from "../helpers/format-error.js";
-import { buildQuickbooksSearchCriteria } from "../helpers/build-quickbooks-search-criteria.js";
 
 export interface SearchPaymentsInput {
   customer_ref?: string;
@@ -12,22 +11,21 @@ export interface SearchPaymentsInput {
 
 export async function searchQuickbooksPayments(data: SearchPaymentsInput): Promise<ToolResponse<any>> {
   try {
-    await quickbooksClient.authenticate();
-    const quickbooks = quickbooksClient.getQuickbooks();
+    const quickbooks = await QuickbooksClient.getInstance();
 
-    const criteria: Record<string, any> = {};
+    const criteria: Array<Record<string, any>> = [];
 
     if (data.customer_ref) {
-      criteria.CustomerRef = data.customer_ref;
+      criteria.push({ field: "CustomerRef", value: data.customer_ref, operator: "=" });
     }
     if (data.txn_date_from) {
-      criteria.TxnDate = { $gte: data.txn_date_from };
+      criteria.push({ field: "TxnDate", value: data.txn_date_from, operator: ">=" });
     }
     if (data.txn_date_to) {
-      criteria.TxnDate = { ...criteria.TxnDate, $lte: data.txn_date_to };
+      criteria.push({ field: "TxnDate", value: data.txn_date_to, operator: "<=" });
     }
     if (data.limit) {
-      criteria.limit = data.limit;
+      criteria.push({ field: "limit", value: data.limit });
     }
 
     return new Promise((resolve) => {
@@ -44,3 +42,4 @@ export async function searchQuickbooksPayments(data: SearchPaymentsInput): Promi
     return { result: null, isError: true, error: formatError(error) };
   }
 }
+

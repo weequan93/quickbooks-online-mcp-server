@@ -3,7 +3,7 @@ import { ToolDefinition } from "../types/tool-definition.js";
 import { z } from "zod";
 
 const toolName = "create_bill";
-const toolDescription = "Create a supplier bill in QuickBooks Online with one category expense row.";
+const toolDescription = "Creates a supplier bill in QuickBooks Online with one category expense row.";
 const toolSchema = z.object({
   vendor_ref: z.string().min(1).describe("QuickBooks Vendor/Supplier ID"),
   account_ref: z.string().min(1).describe("QuickBooks category/account ID for the bill expense row"),
@@ -22,8 +22,50 @@ const toolSchema = z.object({
   ap_account_ref: z.string().optional().describe("Optional Accounts Payable account ID"),
 });
 
+const refSchema = z.object({
+  value: z.string(),
+  name: z.string().optional(),
+});
+
+const lineSchema = z.object({
+  Amount: z.number(),
+  DetailType: z.string(),
+  Description: z.string().optional(),
+  // Flat (legacy) — handler will auto-nest
+  AccountRef: refSchema.optional(),
+  // QBO-spec nested structure
+  AccountBasedExpenseLineDetail: z.object({
+    AccountRef: refSchema,
+    BillableStatus: z.string().optional(),
+    CustomerRef: refSchema.optional(),
+    ClassRef: refSchema.optional(),
+    TaxCodeRef: refSchema.optional(),
+  }).optional(),
+  ItemBasedExpenseLineDetail: z.object({
+    ItemRef: refSchema,
+    Qty: z.number().optional(),
+    UnitPrice: z.number().optional(),
+    BillableStatus: z.string().optional(),
+    CustomerRef: refSchema.optional(),
+  }).optional(),
+}).passthrough();
+
+const rawBillSchema = z.object({
+  bill: z.object({
+    Line: z.array(lineSchema),
+    VendorRef: refSchema,
+    TxnDate: z.string().optional(),
+    DueDate: z.string().optional(),
+    DocNumber: z.string().optional(),
+    PrivateNote: z.string().optional(),
+    APAccountRef: refSchema.optional(),
+    Balance: z.number().optional(),
+    TotalAmt: z.number().optional(),
+  }).passthrough(),
+});
+
 const toolHandler = async ({ params }: any) => {
-  const response = await createQuickbooksBill(params);
+  const response = await createQuickbooksBill(params.bill ?? params);
 
   if (response.isError) {
     return {
@@ -35,9 +77,7 @@ const toolHandler = async ({ params }: any) => {
       ],
     };
   }
-
   const bill = response.result;
-
   return {
     content: [
       {
@@ -52,5 +92,12 @@ export const CreateBillTool: ToolDefinition<typeof toolSchema> = {
   name: toolName,
   description: toolDescription,
   schema: toolSchema,
+  handler: toolHandler,
+};
+
+export const RawBillTool: ToolDefinition<typeof rawBillSchema> = {
+  name: "create-bill",
+  description: "Creates a bill in QuickBooks Online from a raw bill object with one or more lines.",
+  schema: rawBillSchema,
   handler: toolHandler,
 };

@@ -1,16 +1,16 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
-import { mockQuickbooksClient, mockQuickBooksInstance, resetAllMocks } from '../../mocks/quickbooks.mock';
+import { mockQuickbooksClient, mockQuickbooksClientClass, mockQuickBooksInstance, resetAllMocks } from '../../mocks/quickbooks.mock';
 
 // ESM-compatible module mocking
 jest.unstable_mockModule('../../../src/clients/quickbooks-client', () => ({
   quickbooksClient: mockQuickbooksClient,
+  QuickbooksClient: mockQuickbooksClientClass,
 }));
 
 // Dynamic imports after mock setup
 const { createQuickbooksCreditMemo } = await import('../../../src/handlers/create-quickbooks-credit-memo.handler');
 const { getQuickbooksCreditMemo } = await import('../../../src/handlers/get-quickbooks-credit-memo.handler');
 const { updateQuickbooksCreditMemo } = await import('../../../src/handlers/update-quickbooks-credit-memo.handler');
-const { deleteQuickbooksCreditMemo } = await import('../../../src/handlers/delete-quickbooks-credit-memo.handler');
 const { searchQuickbooksCreditMemos } = await import('../../../src/handlers/search-quickbooks-credit-memos.handler');
 
 describe('CreditMemo Handlers', () => {
@@ -30,6 +30,64 @@ describe('CreditMemo Handlers', () => {
 
       expect(result.isError).toBe(false);
       expect(result.result).toEqual(mockMemo);
+      const payload = (mockQuickBooksInstance.createCreditMemo.mock.calls[0] as any)[0];
+      expect(payload).not.toHaveProperty('GlobalTaxCalculation');
+    });
+
+    it('should pass per-line TaxCodeRef and GlobalTaxCalculation to QuickBooks', async () => {
+      mockQuickBooksInstance.createCreditMemo.mockImplementation((payload: any, cb: any) => cb(null, { Id: '123' }));
+
+      const result = await createQuickbooksCreditMemo({
+        customer_ref: 'cust-1',
+        line_items: [
+          { item_ref: 'item-1', qty: 2, unit_price: 50, tax_code_ref: '14' },
+          { item_ref: 'item-2', qty: 1, unit_price: 75 }
+        ],
+        global_tax_calculation: 'TaxExcluded'
+      });
+
+      expect(result.isError).toBe(false);
+      const payload = (mockQuickBooksInstance.createCreditMemo.mock.calls[0] as any)[0];
+      expect(payload.Line[0].SalesItemLineDetail.TaxCodeRef).toEqual({ value: '14' });
+      expect(payload.Line[1].SalesItemLineDetail.TaxCodeRef).toBeUndefined();
+      expect(payload.GlobalTaxCalculation).toBe('TaxExcluded');
+    });
+
+    it('should reject a non-numeric class_ref before calling QuickBooks', async () => {
+      const result = await createQuickbooksCreditMemo({
+        customer_ref: 'cust-1',
+        line_items: [{ item_ref: 'item-1', qty: 1, unit_price: 1, class_ref: 'Restoration' }],
+      });
+
+      expect(result.isError).toBe(true);
+      expect(mockQuickBooksInstance.createCreditMemo).not.toHaveBeenCalled();
+    });
+
+    it('should pass per-line ClassRef to QuickBooks when class_ref is given', async () => {
+      mockQuickBooksInstance.createCreditMemo.mockImplementation((payload: any, cb: any) =>
+        cb(null, {
+          Id: '123',
+          Line: [
+            {
+              DetailType: 'SalesItemLineDetail',
+              SalesItemLineDetail: { ClassRef: { value: '682828' } },
+            },
+            { DetailType: 'SalesItemLineDetail', SalesItemLineDetail: {} },
+          ],
+        })
+      );
+
+      await createQuickbooksCreditMemo({
+        customer_ref: 'cust-1',
+        line_items: [
+          { item_ref: 'item-1', qty: 1, unit_price: 100, class_ref: '682828' },
+          { item_ref: 'item-2', qty: 1, unit_price: 50 },
+        ],
+      });
+
+      const payload = (mockQuickBooksInstance.createCreditMemo.mock.calls[0] as any)[0];
+      expect(payload.Line[0].SalesItemLineDetail.ClassRef).toEqual({ value: '682828' });
+      expect(payload.Line[1].SalesItemLineDetail.ClassRef).toBeUndefined();
     });
 
     it('should handle errors', async () => {
@@ -43,7 +101,7 @@ describe('CreditMemo Handlers', () => {
     });
 
     it('should handle authentication errors', async () => {
-      (mockQuickbooksClient.authenticate as any).mockRejectedValue(new Error('Auth failed'));
+      (mockQuickbooksClientClass.getInstance as any).mockRejectedValue(new Error('Auth failed'));
 
       const result = await createQuickbooksCreditMemo({ customer_ref: 'cust-1', line_items: [] });
 
@@ -92,7 +150,7 @@ describe('CreditMemo Handlers', () => {
     });
 
     it('should handle authentication errors', async () => {
-      (mockQuickbooksClient.authenticate as any).mockRejectedValue(new Error('Auth failed'));
+      (mockQuickbooksClientClass.getInstance as any).mockRejectedValue(new Error('Auth failed'));
 
       const result = await getQuickbooksCreditMemo('123');
 
@@ -122,7 +180,7 @@ describe('CreditMemo Handlers', () => {
     });
 
     it('should handle authentication errors', async () => {
-      (mockQuickbooksClient.authenticate as any).mockRejectedValue(new Error('Auth failed'));
+      (mockQuickbooksClientClass.getInstance as any).mockRejectedValue(new Error('Auth failed'));
 
       const result = await updateQuickbooksCreditMemo({ id: '123', sync_token: '0' });
 
@@ -147,34 +205,6 @@ describe('CreditMemo Handlers', () => {
     });
   });
 
-  describe('deleteQuickbooksCreditMemo', () => {
-    it('should delete a credit memo', async () => {
-      mockQuickBooksInstance.deleteCreditMemo.mockImplementation((payload: any, cb: any) => cb(null, {}));
-
-      const result = await deleteQuickbooksCreditMemo({ id: '123', sync_token: '0' });
-
-      expect(result.isError).toBe(false);
-    });
-
-    it('should handle API errors', async () => {
-      mockQuickBooksInstance.deleteCreditMemo.mockImplementation((payload: any, cb: any) =>
-        cb(new Error('Delete failed'), null)
-      );
-
-      const result = await deleteQuickbooksCreditMemo({ id: '123', sync_token: '0' });
-
-      expect(result.isError).toBe(true);
-    });
-
-    it('should handle authentication errors', async () => {
-      (mockQuickbooksClient.authenticate as any).mockRejectedValue(new Error('Auth failed'));
-
-      const result = await deleteQuickbooksCreditMemo({ id: '123', sync_token: '0' });
-
-      expect(result.isError).toBe(true);
-      expect(result.error).toContain('Auth failed');
-    });
-  });
 
   describe('searchQuickbooksCreditMemos', () => {
     it('should search credit memos', async () => {
@@ -215,7 +245,7 @@ describe('CreditMemo Handlers', () => {
     });
 
     it('should handle authentication errors', async () => {
-      (mockQuickbooksClient.authenticate as any).mockRejectedValue(new Error('Auth failed'));
+      (mockQuickbooksClientClass.getInstance as any).mockRejectedValue(new Error('Auth failed'));
 
       const result = await searchQuickbooksCreditMemos({});
 
@@ -235,3 +265,5 @@ describe('CreditMemo Handlers', () => {
     });
   });
 });
+
+

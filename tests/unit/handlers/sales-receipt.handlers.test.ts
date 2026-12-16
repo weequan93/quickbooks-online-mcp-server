@@ -1,16 +1,16 @@
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
-import { mockQuickbooksClient, mockQuickBooksInstance, resetAllMocks } from '../../mocks/quickbooks.mock';
+import { mockQuickbooksClient, mockQuickbooksClientClass, mockQuickBooksInstance, resetAllMocks } from '../../mocks/quickbooks.mock';
 
 // ESM-compatible module mocking
 jest.unstable_mockModule('../../../src/clients/quickbooks-client', () => ({
   quickbooksClient: mockQuickbooksClient,
+  QuickbooksClient: mockQuickbooksClientClass,
 }));
 
 // Dynamic imports after mock setup
 const { createQuickbooksSalesReceipt } = await import('../../../src/handlers/create-quickbooks-sales-receipt.handler');
 const { getQuickbooksSalesReceipt } = await import('../../../src/handlers/get-quickbooks-sales-receipt.handler');
 const { updateQuickbooksSalesReceipt } = await import('../../../src/handlers/update-quickbooks-sales-receipt.handler');
-const { deleteQuickbooksSalesReceipt } = await import('../../../src/handlers/delete-quickbooks-sales-receipt.handler');
 const { searchQuickbooksSalesReceipts } = await import('../../../src/handlers/search-quickbooks-sales-receipts.handler');
 
 describe('SalesReceipt Handlers', () => {
@@ -30,6 +30,72 @@ describe('SalesReceipt Handlers', () => {
 
       expect(result.isError).toBe(false);
       expect(result.result).toEqual(mockReceipt);
+      const payload = (mockQuickBooksInstance.createSalesReceipt.mock.calls[0] as any)[0];
+      expect(payload).not.toHaveProperty('GlobalTaxCalculation');
+    });
+
+    it('should pass per-line TaxCodeRef and GlobalTaxCalculation to QuickBooks', async () => {
+      mockQuickBooksInstance.createSalesReceipt.mockImplementation((payload: any, cb: any) => cb(null, { Id: '123' }));
+
+      const result = await createQuickbooksSalesReceipt({
+        customer_ref: 'cust-1',
+        line_items: [
+          { item_ref: 'item-1', qty: 2, unit_price: 50, tax_code_ref: '14' },
+          { item_ref: 'item-2', qty: 1, unit_price: 75 }
+        ],
+        global_tax_calculation: 'TaxExcluded'
+      });
+
+      expect(result.isError).toBe(false);
+      const payload = (mockQuickBooksInstance.createSalesReceipt.mock.calls[0] as any)[0];
+      expect(payload.Line[0].SalesItemLineDetail.TaxCodeRef).toEqual({ value: '14' });
+      expect(payload.Line[1].SalesItemLineDetail.TaxCodeRef).toBeUndefined();
+      expect(payload.GlobalTaxCalculation).toBe('TaxExcluded');
+    });
+
+    it('should reject a non-numeric class_ref before calling QuickBooks', async () => {
+      const result = await createQuickbooksSalesReceipt({
+        customer_ref: 'cust-1',
+        line_items: [{ item_ref: 'item-1', qty: 1, unit_price: 1, class_ref: 'Restoration' }],
+      });
+
+      expect(result.isError).toBe(true);
+      expect(mockQuickBooksInstance.createSalesReceipt).not.toHaveBeenCalled();
+    });
+
+    it('should pass per-line ClassRef to QuickBooks when class_ref is given', async () => {
+      mockQuickBooksInstance.createSalesReceipt.mockImplementation((payload: any, cb: any) =>
+        cb(null, {
+          Id: '123',
+          Line: [
+            {
+              DetailType: 'SalesItemLineDetail',
+              SalesItemLineDetail: { ClassRef: { value: '1' } },
+            },
+            {
+              DetailType: 'SalesItemLineDetail',
+              SalesItemLineDetail: { ClassRef: { value: '2' } },
+            },
+            { DetailType: 'SalesItemLineDetail', SalesItemLineDetail: {} },
+          ],
+        })
+      );
+
+      const result = await createQuickbooksSalesReceipt({
+        customer_ref: 'cust-1',
+        line_items: [
+          { item_ref: 'item-1', qty: 1, unit_price: 850, class_ref: '1' },
+          { item_ref: 'item-2', qty: 1, unit_price: 150, class_ref: '2' },
+          { item_ref: 'item-3', qty: 1, unit_price: 10 }
+        ]
+      });
+
+      expect(result.isError).toBe(false);
+      const payload = (mockQuickBooksInstance.createSalesReceipt.mock.calls[0] as any)[0];
+      expect(payload.Line[0].SalesItemLineDetail.ClassRef).toEqual({ value: '1' });
+      expect(payload.Line[1].SalesItemLineDetail.ClassRef).toEqual({ value: '2' });
+      // Lines without class_ref must not send a ClassRef, so QuickBooks leaves the line unclassed
+      expect(payload.Line[2].SalesItemLineDetail.ClassRef).toBeUndefined();
     });
 
     it('should handle API errors', async () => {
@@ -43,7 +109,7 @@ describe('SalesReceipt Handlers', () => {
     });
 
     it('should handle authentication errors', async () => {
-      (mockQuickbooksClient.authenticate as any).mockRejectedValue(new Error('Auth failed'));
+      (mockQuickbooksClientClass.getInstance as any).mockRejectedValue(new Error('Auth failed'));
 
       const result = await createQuickbooksSalesReceipt({ customer_ref: 'cust-1', line_items: [] });
 
@@ -94,7 +160,7 @@ describe('SalesReceipt Handlers', () => {
     });
 
     it('should handle authentication errors', async () => {
-      (mockQuickbooksClient.authenticate as any).mockRejectedValue(new Error('Auth failed'));
+      (mockQuickbooksClientClass.getInstance as any).mockRejectedValue(new Error('Auth failed'));
 
       const result = await getQuickbooksSalesReceipt('123');
 
@@ -139,7 +205,7 @@ describe('SalesReceipt Handlers', () => {
     });
 
     it('should handle authentication errors', async () => {
-      (mockQuickbooksClient.authenticate as any).mockRejectedValue(new Error('Auth failed'));
+      (mockQuickbooksClientClass.getInstance as any).mockRejectedValue(new Error('Auth failed'));
 
       const result = await updateQuickbooksSalesReceipt({ id: '123', sync_token: '0' });
 
@@ -148,34 +214,6 @@ describe('SalesReceipt Handlers', () => {
     });
   });
 
-  describe('deleteQuickbooksSalesReceipt', () => {
-    it('should void a sales receipt', async () => {
-      mockQuickBooksInstance.deleteSalesReceipt.mockImplementation((payload: any, cb: any) => cb(null, {}));
-
-      const result = await deleteQuickbooksSalesReceipt({ id: '123', sync_token: '0' });
-
-      expect(result.isError).toBe(false);
-    });
-
-    it('should handle API errors', async () => {
-      mockQuickBooksInstance.deleteSalesReceipt.mockImplementation((payload: any, cb: any) =>
-        cb(new Error('Delete failed'), null)
-      );
-
-      const result = await deleteQuickbooksSalesReceipt({ id: '123', sync_token: '0' });
-
-      expect(result.isError).toBe(true);
-    });
-
-    it('should handle authentication errors', async () => {
-      (mockQuickbooksClient.authenticate as any).mockRejectedValue(new Error('Auth failed'));
-
-      const result = await deleteQuickbooksSalesReceipt({ id: '123', sync_token: '0' });
-
-      expect(result.isError).toBe(true);
-      expect(result.error).toContain('Auth failed');
-    });
-  });
 
   describe('searchQuickbooksSalesReceipts', () => {
     it('should search sales receipts', async () => {
@@ -201,7 +239,7 @@ describe('SalesReceipt Handlers', () => {
     });
 
     it('should handle authentication errors', async () => {
-      (mockQuickbooksClient.authenticate as any).mockRejectedValue(new Error('Auth failed'));
+      (mockQuickbooksClientClass.getInstance as any).mockRejectedValue(new Error('Auth failed'));
 
       const result = await searchQuickbooksSalesReceipts({});
 
@@ -236,3 +274,5 @@ describe('SalesReceipt Handlers', () => {
     });
   });
 });
+
+

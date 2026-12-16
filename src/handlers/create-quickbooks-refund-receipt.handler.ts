@@ -1,6 +1,11 @@
-import { quickbooksClient } from "../clients/quickbooks-client.js";
+import { QuickbooksClient } from "../clients/quickbooks-client.js";
 import { ToolResponse } from "../types/tool-response.js";
 import { formatError } from "../helpers/format-error.js";
+import {
+  applySalesCreateClassRefWarning,
+  formatSalesCreateError,
+  validateLineClassRefs,
+} from "../helpers/sales-line-class-ref.js";
 
 export interface CreateRefundReceiptInput {
   customer_ref: string;
@@ -9,18 +14,25 @@ export interface CreateRefundReceiptInput {
     qty: number;
     unit_price: number;
     description?: string;
+    tax_code_ref?: string; // TaxCode id (non-US) or TAX/NON (US)
+    class_ref?: string; // Class id for per-line class tracking
   }>;
   payment_method_ref?: string;
   deposit_to_account_ref?: string;
   txn_date?: string;
   doc_number?: string;
   private_note?: string;
+  global_tax_calculation?: "TaxExcluded" | "TaxInclusive" | "NotApplicable";
 }
 
 export async function createQuickbooksRefundReceipt(data: CreateRefundReceiptInput): Promise<ToolResponse<any>> {
   try {
-    await quickbooksClient.authenticate();
-    const quickbooks = quickbooksClient.getQuickbooks();
+    const classRefError = validateLineClassRefs(data.line_items);
+    if (classRefError) {
+      return { result: null, isError: true, error: classRefError };
+    }
+
+    const quickbooks = await QuickbooksClient.getInstance();
 
     const refundReceiptPayload: any = {
       CustomerRef: { value: data.customer_ref },
@@ -34,6 +46,8 @@ export async function createQuickbooksRefundReceipt(data: CreateRefundReceiptInp
           ItemRef: { value: l.item_ref },
           Qty: l.qty,
           UnitPrice: l.unit_price,
+          TaxCodeRef: l.tax_code_ref ? { value: l.tax_code_ref } : undefined,
+          ClassRef: l.class_ref ? { value: l.class_ref } : undefined,
         },
       })),
     };
@@ -53,13 +67,24 @@ export async function createQuickbooksRefundReceipt(data: CreateRefundReceiptInp
     if (data.private_note) {
       refundReceiptPayload.PrivateNote = data.private_note;
     }
+    if (data.global_tax_calculation) {
+      refundReceiptPayload.GlobalTaxCalculation = data.global_tax_calculation;
+    }
 
     return new Promise((resolve) => {
-      (quickbooks as any).createRefundReceipt(refundReceiptPayload, (err: any, created: any) => {
+      (quickbooks as any).createRefundReceipt(refundReceiptPayload, async (err: any, created: any) => {
         if (err) {
-          resolve({ result: null, isError: true, error: formatError(err) });
+          resolve({
+            result: null,
+            isError: true,
+            error: await formatSalesCreateError(quickbooks, err, data.line_items),
+          });
         } else {
-          resolve({ result: created, isError: false, error: null });
+          resolve({
+            result: await applySalesCreateClassRefWarning(quickbooks, data.line_items, created),
+            isError: false,
+            error: null,
+          });
         }
       });
     });
@@ -67,3 +92,4 @@ export async function createQuickbooksRefundReceipt(data: CreateRefundReceiptInp
     return { result: null, isError: true, error: formatError(error) };
   }
 }
+

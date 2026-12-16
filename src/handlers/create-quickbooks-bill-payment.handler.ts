@@ -1,22 +1,7 @@
-import { quickbooksClient } from "../clients/quickbooks-client.js";
+import { QuickbooksClient } from "../clients/quickbooks-client.js";
 import { ToolResponse } from "../types/tool-response.js";
 import { formatError } from "../helpers/format-error.js";
-
-function normalizeBillPaymentInput(input: any): object {
-  if (typeof input === "string") {
-    const parsed = JSON.parse(input);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new Error("billPayment JSON string must parse to an object");
-    }
-    return parsed;
-  }
-
-  if (!input || typeof input !== "object" || Array.isArray(input)) {
-    throw new Error("billPayment must be an object");
-  }
-
-  return input;
-}
+import { normalizeBillPaymentInput } from "../helpers/bill-payment-input.js";
 
 /**
  * Create a bill payment in QuickBooks Online
@@ -25,8 +10,7 @@ function normalizeBillPaymentInput(input: any): object {
 export async function createQuickbooksBillPayment(billPaymentData: any): Promise<ToolResponse<any>> {
   try {
     const normalizedBillPayment = normalizeBillPaymentInput(billPaymentData);
-    await quickbooksClient.authenticate();
-    const quickbooks = quickbooksClient.getQuickbooks();
+    const quickbooks = await QuickbooksClient.getInstance();
 
     return new Promise((resolve) => {
       quickbooks.createBillPayment(normalizedBillPayment, (err: any, billPayment: any) => {

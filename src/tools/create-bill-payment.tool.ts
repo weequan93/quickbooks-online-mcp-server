@@ -4,7 +4,7 @@ import { z } from "zod";
 
 // Define the tool metadata
 const toolName = "create_bill_payment";
-const toolDescription = "Create a supplier bill payment in QuickBooks Online. Prefer a structured object; JSON strings are parsed for recovery.";
+const toolDescription = "Creates a supplier bill payment in QuickBooks Online. Accepts a billPayment object or its JSON string.";
 
 // Define the expected input schema for creating a bill payment
 const toolSchema = z.object({

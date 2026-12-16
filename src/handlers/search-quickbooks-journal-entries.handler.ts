@@ -1,4 +1,4 @@
-import { quickbooksClient } from "../clients/quickbooks-client.js";
+import { QuickbooksClient } from "../clients/quickbooks-client.js";
 import { ToolResponse } from "../types/tool-response.js";
 import { formatError } from "../helpers/format-error.js";
 import { buildQuickbooksSearchCriteria } from "../helpers/build-quickbooks-search-criteria.js";
@@ -8,8 +8,7 @@ import { buildQuickbooksSearchCriteria } from "../helpers/build-quickbooks-searc
  */
 export async function searchQuickbooksJournalEntries(params: any): Promise<ToolResponse<any>> {
   try {
-    await quickbooksClient.authenticate();
-    const quickbooks = quickbooksClient.getQuickbooks();
+    const quickbooks = await QuickbooksClient.getInstance();
 
     const criteria = buildQuickbooksSearchCriteria(params);
 
@@ -23,7 +22,10 @@ export async function searchQuickbooksJournalEntries(params: any): Promise<ToolR
           });
         } else {
           resolve({
-            result: journalEntries,
+            result:
+              journalEntries?.QueryResponse?.JournalEntry ??
+              journalEntries?.QueryResponse?.totalCount ??
+              [],
             isError: false,
             error: null,
           });

@@ -1,8 +1,12 @@
-import { quickbooksClient } from "../clients/quickbooks-client.js";
+import { QuickbooksClient } from "../clients/quickbooks-client.js";
 import { ToolResponse } from "../types/tool-response.js";
 import { formatError } from "../helpers/format-error.js";
-import fs from "fs";
-import path from "path";
+import {
+  applySalesCreateClassRefWarning,
+  formatSalesCreateError,
+  validateLineClassRefs,
+} from "../helpers/sales-line-class-ref.js";
+import { createQuickbooksAttachable } from "./create-quickbooks-attachable.handler.js";
 
 export interface CreateInvoiceLineItemInput {
   item_ref: string; // item id
@@ -10,6 +14,8 @@ export interface CreateInvoiceLineItemInput {
   unit_price: number;
   description?: string;
   tax_code_ref?: string;
+  class_ref?: string;
+  service_date?: string;
 }
 
 export interface CreateInvoiceAttachmentInput {
@@ -37,7 +43,14 @@ export interface CreateInvoiceInput {
   due_date?: string; // YYYY-MM-DD
   currency_ref?: string;
   gst?: string;
-  global_tax_calculation?: string;
+  linked_txn?: Array<{
+    txn_id: string;
+    txn_type: string;
+  }>;
+  global_tax_calculation?: "TaxExcluded" | "TaxInclusive" | "NotApplicable";
+  customer_memo?: string; // CustomerMemo (customer-facing message)
+  sales_term_ref?: string; // SalesTerm id; falls back to customer default
+  bill_email?: string; // BillEmail address; falls back to customer default
   exchange_rate?: number;
   private_note?: string;
   attachments?: CreateInvoiceAttachmentInput[];
@@ -72,6 +85,7 @@ function normalizeInvoiceFields(obj: Record<string, any>): Record<string, any> {
       case "number":
         normalized[key] = typeof value === "number" ? value : Number(value);
         break;
+      /* istanbul ignore next — no boolean fields are set on a new invoice */
       case "boolean":
         normalized[key] = typeof value === "boolean" ? value : value === "true";
         break;
@@ -91,6 +105,8 @@ function buildLineItems(lineItems: CreateInvoiceLineItemInput[], invoiceTaxCodeR
       ItemRef: { value: l.item_ref },
       Qty: l.qty,
       UnitPrice: l.unit_price,
+      ClassRef: l.class_ref ? { value: l.class_ref } : undefined,
+      ServiceDate: l.service_date || undefined,
       TaxCodeRef: l.tax_code_ref || invoiceTaxCodeRef ? { value: l.tax_code_ref || invoiceTaxCodeRef } : undefined,
     },
   }));
@@ -148,73 +164,21 @@ async function resolveTaxCodeRef(quickbooks: any, gst?: string): Promise<ToolRes
   });
 }
 
-function createQuickbooksAttachable(
-  quickbooks: any,
-  payload: Record<string, any>,
-): Promise<ToolResponse<any>> {
-  return new Promise((resolve) => {
-    (quickbooks as any).createAttachable(payload, (err: any, created: any) => {
-      if (err) {
-        resolve({ result: null, isError: true, error: formatError(err) });
-      } else {
-        resolve({ result: created, isError: false, error: null });
-      }
-    });
-  });
-}
-
-function uploadQuickbooksAttachment(
-  quickbooks: any,
-  attachment: CreateInvoiceAttachmentInput,
-  invoiceId: string,
-): Promise<ToolResponse<any>> {
-  const filePath = attachment.file_path;
-  if (!filePath) {
-    return createQuickbooksAttachable(quickbooks, {
-      FileName: attachment.file_name,
-      Note: attachment.note,
-      Category: attachment.category,
-      ContentType: attachment.content_type,
-      AttachableRef: [{
-        EntityRef: {
-          type: attachment.attachable_ref?.entity_ref_type || "Invoice",
-          value: attachment.attachable_ref?.entity_ref_value || invoiceId,
-        },
-      }],
-    });
-  }
-
-  const fileName = attachment.file_name || path.basename(filePath);
-  const contentType = attachment.content_type || "application/pdf";
-  const stream = fs.createReadStream(filePath);
-  const entityType = attachment.attachable_ref?.entity_ref_type || "Invoice";
-  const entityId = attachment.attachable_ref?.entity_ref_value || invoiceId;
-
-  return new Promise((resolve) => {
-    stream.on("error", (err) => {
-      resolve({ result: null, isError: true, error: formatError(err) });
-    });
-    (quickbooks as any).upload(fileName, contentType, stream, entityType, entityId, (err: any, created: any) => {
-      if (err) {
-        resolve({ result: null, isError: true, error: formatError(err) });
-      } else {
-        resolve({ result: created, isError: false, error: null });
-      }
-    });
-  });
-}
-
 export async function createQuickbooksInvoice(data: CreateInvoiceInput): Promise<ToolResponse<any>> {
   try {
-    await quickbooksClient.authenticate();
-    const quickbooks = quickbooksClient.getQuickbooks();
+    const lineItems = data.line_items?.length ? data.line_items : data.product_or_service || [];
+    const classRefError = validateLineClassRefs(lineItems);
+    if (classRefError) {
+      return { result: null, isError: true, error: classRefError };
+    }
+
+    const quickbooks = await QuickbooksClient.getInstance();
 
     const customerRef = data.customer_ref || data.customer;
     if (!customerRef) {
       return { result: null, isError: true, error: "customer_ref or customer is required" };
     }
 
-    const lineItems = data.line_items?.length ? data.line_items : data.product_or_service || [];
     if (!lineItems.length) {
       return { result: null, isError: true, error: "line_items or product_or_service is required" };
     }
@@ -253,8 +217,18 @@ export async function createQuickbooksInvoice(data: CreateInvoiceInput): Promise
       Line: buildLineItems(lineItems, taxCodeRefResponse.result || undefined),
     };
 
-    if (data.terms_ref || data.terms) {
-      invoicePayload.SalesTermRef = { value: data.terms_ref || data.terms };
+    if (data.linked_txn) {
+      invoicePayload.LinkedTxn = data.linked_txn.map(link => ({ TxnId: link.txn_id, TxnType: link.txn_type }));
+    }
+    if (data.customer_memo) {
+      invoicePayload.CustomerMemo = { value: data.customer_memo };
+    }
+    if (data.bill_email) {
+      invoicePayload.BillEmail = { Address: data.bill_email };
+    }
+    const salesTermRef = data.sales_term_ref || data.terms_ref || data.terms;
+    if (salesTermRef) {
+      invoicePayload.SalesTermRef = { value: salesTermRef };
     }
     if (data.doc_number) {
       invoicePayload.DocNumber = data.doc_number;
@@ -281,11 +255,19 @@ export async function createQuickbooksInvoice(data: CreateInvoiceInput): Promise
     const normalizedPayload = normalizeInvoiceFields(invoicePayload);
 
     const response = await new Promise<ToolResponse<any>>((resolve) => {
-      (quickbooks as any).createInvoice(normalizedPayload, (err: any, created: any) => {
+      (quickbooks as any).createInvoice(normalizedPayload, async (err: any, created: any) => {
         if (err) {
-          resolve({ result: null, isError: true, error: formatError(err) });
+          resolve({
+            result: null,
+            isError: true,
+            error: await formatSalesCreateError(quickbooks, err, lineItems),
+          });
         } else {
-          resolve({ result: created, isError: false, error: null });
+          resolve({
+            result: await applySalesCreateClassRefWarning(quickbooks, lineItems, created),
+            isError: false,
+            error: null,
+          });
         }
       });
     });
@@ -305,7 +287,13 @@ export async function createQuickbooksInvoice(data: CreateInvoiceInput): Promise
 
     const createdAttachments: any[] = [];
     for (const attachment of data.attachments) {
-      const attachableResponse = await uploadQuickbooksAttachment(quickbooks, attachment, createdInvoice.Id);
+      const attachableResponse = await createQuickbooksAttachable({
+        ...attachment,
+        attachable_ref: {
+          entity_ref_type: attachment.attachable_ref?.entity_ref_type || "Invoice",
+          entity_ref_value: attachment.attachable_ref?.entity_ref_value || createdInvoice.Id,
+        },
+      });
       const attachmentLabel = attachment.file_name || attachment.file_path || "attachment";
 
       if (attachableResponse.isError) {

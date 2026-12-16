@@ -1,18 +1,20 @@
 import { jest, describe, it, expect, beforeEach } from "@jest/globals";
-import { mockQuickbooksClient, mockQuickBooksInstance, resetAllMocks } from "../../mocks/quickbooks.mock";
+import { mockQuickbooksClientClass, mockQuickBooksInstance, resetAllMocks } from "../../mocks/quickbooks.mock";
 
 jest.unstable_mockModule("../../../src/clients/quickbooks-client", () => ({
-  quickbooksClient: mockQuickbooksClient,
+  QuickbooksClient: mockQuickbooksClientClass,
 }));
 
 const { createQuickbooksBill } = await import("../../../src/handlers/create-quickbooks-bill.handler");
 const { deleteQuickbooksBill } = await import("../../../src/handlers/delete-quickbooks-bill.handler");
 const { createQuickbooksBillPayment } = await import("../../../src/handlers/create-quickbooks-bill-payment.handler");
-const { CreateBillTool } = await import("../../../src/tools/create-bill.tool");
+const { CreateBillTool, RawBillTool } = await import("../../../src/tools/create-bill.tool");
 const { GetBillTool } = await import("../../../src/tools/get-bill.tool");
 const { DeleteBillTool } = await import("../../../src/tools/delete-bill.tool");
 const { UpdateBillTool } = await import("../../../src/tools/update-bill.tool");
 const { CreateBillPaymentTool } = await import("../../../src/tools/create-bill-payment.tool");
+
+const { UpdateBillPaymentTool } = await import("../../../src/tools/update-bill-payment.tool");
 
 const supplierBillInput = {
   vendor_ref: "vendor-1",
@@ -131,6 +133,25 @@ describe("Supplier Bill Support", () => {
     expect(CreateBillTool.schema.safeParse({ ...supplierBillInput, class_ref: "" }).success).toBe(false);
   });
 
+  it("accepts raw multi-line bills through create-bill", async () => {
+    const line = { Amount: 10, DetailType: "AccountBasedExpenseLineDetail", AccountRef: { value: "4" } };
+    const params = RawBillTool.schema.parse({ bill: { VendorRef: { value: "1" }, Line: [line, line] } });
+    mockQuickBooksInstance.createBill.mockImplementation((bill: any, cb: any) => cb(null, bill));
+    const result = await (RawBillTool.handler as any)({ params });
+    expect(RawBillTool.name).toBe("create-bill");
+    const bill = JSON.parse(result.content[0].text);
+    expect(bill.Line).toHaveLength(2);
+    expect(bill.Line[0].AccountBasedExpenseLineDetail.AccountRef).toEqual(line.AccountRef);
+  });
+
+  it("checks duplicates for create_bill through the tool wrapper", async () => {
+    mockQuickBooksInstance.findBills.mockImplementation((_criteria: any, cb: any) =>
+      cb(null, { QueryResponse: { Bill: [{ Id: "1" }] } }));
+    const result = await (CreateBillTool.handler as any)({ params: supplierBillInput });
+    expect(result.content[0].text).toContain("already exists");
+    expect(mockQuickBooksInstance.createBill).not.toHaveBeenCalled();
+  });
+
   it("gets bills using the MCP params wrapper", async () => {
     (mockQuickBooksInstance.getBill as jest.Mock).mockImplementation((id: any, cb: any) => {
       cb(null, { Id: id, DocNumber: "SUP-1001" });
@@ -143,32 +164,39 @@ describe("Supplier Bill Support", () => {
     expect(result.content[0].text).toContain("SUP-1001");
   });
 
-  it("deletes bills using id and sync token through the MCP params wrapper", async () => {
+  it("requires confirmation even when a sync token is supplied", async () => {
+    mockQuickBooksInstance.getBill.mockImplementation((id: unknown, cb: any) => cb(null, { Id: id, SyncToken: "0" }));
     (mockQuickBooksInstance.deleteBill as jest.Mock).mockImplementation((payload: any, cb: any) => {
       cb(null, { Bill: { Id: payload.Id, status: "Deleted" } });
     });
 
-    const result = await (DeleteBillTool.handler as any)({ params: { id: "211", sync_token: "0" } });
+    const params = { id: "211", sync_token: "0" };
+    const preview = await (DeleteBillTool.handler as any)({ params });
+    expect(preview.content[0].text).toContain("Confirmation required");
+    expect(mockQuickBooksInstance.deleteBill).not.toHaveBeenCalled();
+    const confirmation_code = preview.content[1].text.split(" ")[1];
+    const result = await (DeleteBillTool.handler as any)({ params: { ...params, confirmation_code } });
 
     expect(DeleteBillTool.name).toBe("delete_bill");
     expect(mockQuickBooksInstance.deleteBill).toHaveBeenCalledWith({ Id: "211", SyncToken: "0" }, expect.any(Function));
-    expect(result.content[0].text).toContain("Deleted");
+    expect(result.content[1].text).toContain("Deleted");
   });
 
-  it("deletes bills by id only so the SDK can fetch the current SyncToken", async () => {
-    (mockQuickBooksInstance.deleteBill as jest.Mock).mockImplementation((id: any, cb: any) => {
-      cb(null, { Bill: { Id: id, status: "Deleted" } });
-    });
-
-    const result = await deleteQuickbooksBill({ id: "211" });
-
-    expect(result.isError).toBe(false);
-    expect(mockQuickBooksInstance.deleteBill).toHaveBeenCalledWith("211", expect.any(Function));
+  it("checks the current bill before confirming ID-only and raw delete requests", async () => {
+    mockQuickBooksInstance.getBill.mockImplementation((id: unknown, cb: any) => cb(null, { Id: id, SyncToken: "1" }));
+    const result = await deleteQuickbooksBill("211");
+    expect(result.result.status).toBe("confirmation_required");
+    const stale = await deleteQuickbooksBill({ bill: { Id: "211", SyncToken: "0" } });
+    expect(stale.error).toContain("bill has changed");
+    expect((await deleteQuickbooksBill({})).isError).toBe(true);
+    expect(mockQuickBooksInstance.deleteBill).not.toHaveBeenCalled();
   });
 
-  it("updates bills using a raw sparse QBO payload through the MCP params wrapper", async () => {
+  it("preserves current lines on a header-only bill update", async () => {
+    const Line = [{ Id: "1", Amount: 10 }];
+    mockQuickBooksInstance.getBill.mockImplementation((id: unknown, cb: any) => cb(null, { Id: id, SyncToken: "1", Line }));
     (mockQuickBooksInstance.updateBill as jest.Mock).mockImplementation((payload: any, cb: any) => {
-      cb(null, { Id: payload.Id, SyncToken: "2", PrivateNote: payload.PrivateNote });
+      cb(null, { ...payload, SyncToken: "2" });
     });
 
     const result = await (UpdateBillTool.handler as any)({
@@ -187,7 +215,7 @@ describe("Supplier Bill Support", () => {
       {
         Id: "211",
         SyncToken: "1",
-        sparse: true,
+        Line,
         PrivateNote: "Bad bill - do not process",
       },
       expect.any(Function),
@@ -200,7 +228,8 @@ describe("Supplier Bill Support", () => {
     expect(DeleteBillTool.schema.safeParse({ id: "211", sync_token: "0" }).success).toBe(true);
     expect(DeleteBillTool.schema.safeParse({}).success).toBe(false);
     expect(UpdateBillTool.schema.safeParse({ bill: { Id: "211", SyncToken: "0", sparse: true } }).success).toBe(true);
-    expect(UpdateBillTool.schema.safeParse({ bill: { Id: "211" } }).success).toBe(false);
+    expect(UpdateBillTool.schema.safeParse({ bill: { Id: "211" } }).success).toBe(true);
+    expect(UpdateBillTool.schema.safeParse({ bill: {} }).success).toBe(false);
   });
 
   it("creates bill payments from a structured MCP object", async () => {
@@ -273,6 +302,26 @@ describe("Supplier Bill Support", () => {
     expect(result.isError).toBe(true);
     expect(result.error).toContain("JSON");
     expect(mockQuickBooksInstance.createBillPayment).not.toHaveBeenCalled();
+  });
+
+  it("applies the same sparse update rules to a JSON billPayment as to a patch", async () => {
+    mockQuickBooksInstance.getBillPayment.mockImplementation((_id: unknown, cb: any) => cb(null, { SyncToken: "5" }));
+    mockQuickBooksInstance.updateBillPayment.mockImplementation((body: any, cb: any) => cb(null, body));
+    const billPayment = JSON.stringify({ Id: "7", PrivateNote: "Updated", sparse: false, void: true });
+    const params = UpdateBillPaymentTool.schema.parse({ billPayment });
+    await (UpdateBillPaymentTool.handler as any)({ params });
+    expect(mockQuickBooksInstance.updateBillPayment).toHaveBeenCalledWith(
+      { Id: "7", SyncToken: "5", PrivateNote: "Updated", sparse: true }, expect.any(Function),
+    );
+    expect(UpdateBillPaymentTool.schema.safeParse({ billPayment, bill_payment_id: "7", patch: {} }).success).toBe(false);
+  });
+
+  it("rejects a missing payment ID and non-object JSON", async () => {
+    for (const billPayment of ["{}", "[]", "null", "123"]) {
+      const response = await (UpdateBillPaymentTool.handler as any)({ params: { billPayment } });
+      expect(response.content[0].text).toContain("Error updating bill payment");
+    }
+    expect(mockQuickBooksInstance.updateBillPayment).not.toHaveBeenCalled();
   });
 
   it("accepts bill payment objects and JSON strings in the MCP schema", () => {

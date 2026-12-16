@@ -18,7 +18,10 @@ export const mockQuickBooksInstance = {
   getInvoice: jest.fn(),
   updateInvoice: jest.fn(),
   deleteInvoice: jest.fn(),
+  voidInvoice: jest.fn(),
   findInvoices: jest.fn(),
+  getInvoicePdf: jest.fn(),
+  sendInvoicePdf: jest.fn(),
 
   // Estimate methods
   createEstimate: jest.fn(),
@@ -26,6 +29,7 @@ export const mockQuickBooksInstance = {
   updateEstimate: jest.fn(),
   deleteEstimate: jest.fn(),
   findEstimates: jest.fn(),
+  sendEstimatePdf: jest.fn(),
 
   // Bill methods
   createBill: jest.fn(),
@@ -33,6 +37,7 @@ export const mockQuickBooksInstance = {
   updateBill: jest.fn(),
   deleteBill: jest.fn(),
   findBills: jest.fn(),
+  getPreferences: jest.fn(),
 
   // Vendor methods
   createVendor: jest.fn(),
@@ -87,6 +92,7 @@ export const mockQuickBooksInstance = {
   getPayment: jest.fn(),
   updatePayment: jest.fn(),
   deletePayment: jest.fn(),
+  voidPayment: jest.fn(),
   findPayments: jest.fn(),
 
   // SalesReceipt methods
@@ -169,6 +175,9 @@ export const mockQuickBooksInstance = {
   updatePaymentMethod: jest.fn(),
   findPaymentMethods: jest.fn(),
 
+  // Budget methods (read-only in QBO v3 API)
+  findBudgets: jest.fn(),
+
   // TaxCode methods
   getTaxCode: jest.fn(),
   findTaxCodes: jest.fn(),
@@ -212,11 +221,25 @@ export const mockQuickBooksInstance = {
   reportSalesTaxLiability: jest.fn(),
 };
 
-// Mock QuickBooks client
+// Mock QuickBooks client (instance)
 export const mockQuickbooksClient = {
   authenticate: jest.fn<() => Promise<typeof mockQuickBooksInstance>>().mockResolvedValue(mockQuickBooksInstance),
   getQuickbooks: jest.fn<() => typeof mockQuickBooksInstance>().mockReturnValue(mockQuickBooksInstance),
   refreshAccessToken: jest.fn<() => Promise<{ access_token: string; expires_in: number }>>().mockResolvedValue({ access_token: 'mock-token', expires_in: 3600 }),
+};
+
+// Mock QuickbooksClient class (for handlers using QuickbooksClient.getInstance()
+// and QuickbooksClient.getAuthCredentials() — the latter is used by handlers
+// that need raw OAuth credentials for QBO endpoints not wrapped by
+// node-quickbooks, e.g. POST /upload for binary attachments).
+export const mockAuthCredentials = {
+  accessToken: 'mock-access-token',
+  realmId: 'mock-realm-id',
+  isSandbox: true,
+};
+export const mockQuickbooksClientClass = {
+  getInstance: jest.fn<() => Promise<typeof mockQuickBooksInstance>>().mockResolvedValue(mockQuickBooksInstance),
+  getAuthCredentials: jest.fn<() => Promise<typeof mockAuthCredentials>>().mockResolvedValue(mockAuthCredentials),
 };
 
 // Helper to create a successful callback mock
@@ -254,4 +277,8 @@ export function resetAllMocks() {
   mockQuickbooksClient.getQuickbooks.mockReset();
   (mockQuickbooksClient.getQuickbooks as any).mockReturnValue(mockQuickBooksInstance);
   (mockQuickbooksClient.authenticate as any).mockResolvedValue(mockQuickBooksInstance);
+  mockQuickbooksClientClass.getInstance.mockReset();
+  (mockQuickbooksClientClass.getInstance as any).mockResolvedValue(mockQuickBooksInstance);
+  mockQuickbooksClientClass.getAuthCredentials.mockReset();
+  (mockQuickbooksClientClass.getAuthCredentials as any).mockResolvedValue(mockAuthCredentials);
 }

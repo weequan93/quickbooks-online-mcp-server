@@ -3,12 +3,14 @@ import { ToolDefinition } from "../types/tool-definition.js";
 import { z } from "zod";
 
 const toolName = "create_time_activity";
-const toolDescription = "Create a time activity (time tracking entry) in QuickBooks Online.";
+const toolDescription =
+  "Creates a time activity (time tracking entry) in QuickBooks Online.";
 const toolSchema = z.object({
   name_of: z.enum(["Vendor", "Employee"]).describe("Whether time is for vendor or employee"),
   vendor_ref: z.string().optional().describe("Vendor ID (if name_of is Vendor)"),
   employee_ref: z.string().optional().describe("Employee ID (if name_of is Employee)"),
   customer_ref: z.string().optional().describe("Customer ID for billing"),
+  class_ref: z.string().optional().describe("Class ID for class tracking"),
   item_ref: z.string().optional().describe("Service item ID"),
   hours: z.number().optional().describe("Hours worked"),
   minutes: z.number().optional().describe("Minutes worked"),

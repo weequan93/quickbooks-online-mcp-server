@@ -40,3 +40,10 @@ export const GetBillTool: ToolDefinition<typeof toolSchema> = {
   schema: toolSchema,
   handler: toolHandler,
 };
+
+export const LegacyGetBillTool: ToolDefinition<typeof toolSchema> = {
+  name: "get-bill",
+  description: toolDescription,
+  schema: toolSchema,
+  handler: toolHandler,
+};

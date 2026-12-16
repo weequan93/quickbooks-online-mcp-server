@@ -1,9 +1,11 @@
-import { quickbooksClient } from "../clients/quickbooks-client.js";
+import { QuickbooksClient } from "../clients/quickbooks-client.js";
 import { ToolResponse } from "../types/tool-response.js";
 import { formatError } from "../helpers/format-error.js";
+import { promisify, runConfirmedAction, summarizeRecord } from "../helpers/confirm-flow.js";
 
 export interface DeleteBillInput {
   id?: string;
+  confirmation_code?: string;
   sync_token?: string;
   bill?: {
     Id: string;
@@ -13,46 +15,32 @@ export interface DeleteBillInput {
   SyncToken?: string;
 }
 
-function normalizeDeleteBillInput(input: string | DeleteBillInput): string | { Id: string; SyncToken: string } {
-  if (typeof input === "string") return input;
-  if (input.bill) return input.bill;
-  if (input.Id && input.SyncToken) return { Id: input.Id, SyncToken: input.SyncToken };
-  if (input.id && input.sync_token) return { Id: input.id, SyncToken: input.sync_token };
-  if (input.id) return input.id;
-  throw new Error("id or bill with Id/SyncToken is required");
-}
-
 /**
- * Delete a bill in QuickBooks Online
+ * Permanently delete a bill (two-step: summary + code, then delete).
  */
 export async function deleteQuickbooksBill(input: string | DeleteBillInput): Promise<ToolResponse<any>> {
   try {
-    await quickbooksClient.authenticate();
-    const quickbooks = quickbooksClient.getQuickbooks();
-    const idOrEntity = normalizeDeleteBillInput(input);
-
-    return new Promise((resolve) => {
-      quickbooks.deleteBill(idOrEntity, (err: any, deletedBill: any) => {
-        if (err) {
-          resolve({
-            result: null,
-            isError: true,
-            error: formatError(err),
-          });
-        } else {
-          resolve({
-            result: deletedBill,
-            isError: false,
-            error: null,
-          });
+    const params = typeof input === "string" ? { id: input } : input;
+    const id = params.id || params.bill?.Id || params.Id;
+    if (!id) throw new Error("id or bill with Id/SyncToken is required");
+    const expectedToken = params.sync_token ?? params.bill?.SyncToken ?? params.SyncToken;
+    const quickbooks: any = await QuickbooksClient.getInstance();
+    return runConfirmedAction({
+      entity: "bill",
+      id,
+      confirmationCode: params.confirmation_code,
+      action: "delete",
+      fetch: async (id) => {
+        const record = await promisify((cb) => quickbooks.getBill(id, cb));
+        if (expectedToken !== undefined && expectedToken !== record?.SyncToken) {
+          throw new Error("The bill has changed. Fetch the current bill before requesting deletion.");
         }
-      });
+        return record;
+      },
+      summarize: (r) => summarizeRecord("Bill", r, "permanently deleted"),
+      perform: (r) => promisify((cb) => quickbooks.deleteBill(r, cb)),
     });
   } catch (error) {
-    return {
-      result: null,
-      isError: true,
-      error: formatError(error),
-    };
+    return { result: null, isError: true, error: formatError(error) };
   }
 }

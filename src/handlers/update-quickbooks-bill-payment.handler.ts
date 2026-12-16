@@ -1,55 +1,43 @@
-import { quickbooksClient } from "../clients/quickbooks-client.js";
+import { QuickbooksClient } from "../clients/quickbooks-client.js";
 import { ToolResponse } from "../types/tool-response.js";
 import { formatError } from "../helpers/format-error.js";
+import { normalizeBillPaymentInput } from "../helpers/bill-payment-input.js";
+import { buildSparsePayload } from "../helpers/sparse-patch.js";
 
-function normalizeBillPaymentInput(input: any): object {
-  if (typeof input === "string") {
-    const parsed = JSON.parse(input);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new Error("billPayment JSON string must parse to an object");
-    }
-    return parsed;
-  }
-
-  if (!input || typeof input !== "object" || Array.isArray(input)) {
-    throw new Error("billPayment must be an object");
-  }
-
-  return input;
+export interface UpdateBillPaymentInput {
+  bill_payment_id: string;
+  patch: Record<string, any>; // Fields to change; everything else is kept
 }
 
 /**
- * Update a bill payment in QuickBooks Online
- * @param billPaymentData The bill payment object to update
+ * Sparse-update a bill payment in QuickBooks Online. Fetches the current record only for
+ * its SyncToken so callers only send the fields they want to change (a caller-supplied
+ * SyncToken in the patch wins over the fetched one).
  */
-export async function updateQuickbooksBillPayment(billPaymentData: any): Promise<ToolResponse<any>> {
+export async function updateQuickbooksBillPayment(input: UpdateBillPaymentInput | Record<string, any> | string): Promise<ToolResponse<any>> {
   try {
-    const normalizedBillPayment = normalizeBillPaymentInput(billPaymentData);
-    await quickbooksClient.authenticate();
-    const quickbooks = quickbooksClient.getQuickbooks();
+    const data = normalizeBillPaymentInput(input);
+    const bill_payment_id = data.bill_payment_id ?? data.Id;
+    if (!bill_payment_id) throw new Error("bill_payment_id or billPayment.Id is required");
+    const patch = data.bill_payment_id ? data.patch : data;
+    const quickbooks = await QuickbooksClient.getInstance();
+
+    const existing: any = await new Promise((res, rej) => {
+      (quickbooks as any).getBillPayment(bill_payment_id, (e: any, found: any) => (e ? rej(e) : res(found)));
+    });
+
+    const updatePayload = buildSparsePayload(bill_payment_id, existing, patch);
 
     return new Promise((resolve) => {
-      quickbooks.updateBillPayment(normalizedBillPayment, (err: any, billPayment: any) => {
+      quickbooks.updateBillPayment(updatePayload, (err: any, updated: any) => {
         if (err) {
-          resolve({
-            result: null,
-            isError: true,
-            error: formatError(err),
-          });
+          resolve({ result: null, isError: true, error: formatError(err) });
         } else {
-          resolve({
-            result: billPayment,
-            isError: false,
-            error: null,
-          });
+          resolve({ result: updated, isError: false, error: null });
         }
       });
     });
   } catch (error) {
-    return {
-      result: null,
-      isError: true,
-      error: formatError(error),
-    };
+    return { result: null, isError: true, error: formatError(error) };
   }
 }

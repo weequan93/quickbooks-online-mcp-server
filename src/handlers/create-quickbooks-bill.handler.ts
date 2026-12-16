@@ -1,4 +1,4 @@
-import { quickbooksClient } from "../clients/quickbooks-client.js";
+import { QuickbooksClient } from "../clients/quickbooks-client.js";
 import { ToolResponse } from "../types/tool-response.js";
 import { formatError } from "../helpers/format-error.js";
 
@@ -62,43 +62,70 @@ function extractBills(queryResult: any): any[] {
   return Array.isArray(bills) ? bills : [];
 }
 
+type RawBill = { Line?: any[]; [key: string]: unknown };
+
+function isSupplierBill(data: CreateBillInput | RawBill): data is CreateBillInput {
+  return "vendor_ref" in data && !("VendorRef" in data);
+}
+
 /**
  * Create a bill in QuickBooks Online
  */
-export async function createQuickbooksBill(data: CreateBillInput): Promise<ToolResponse<any>> {
+export async function createQuickbooksBill(data: CreateBillInput | RawBill): Promise<ToolResponse<any>> {
   try {
-    await quickbooksClient.authenticate();
-    const quickbooks = quickbooksClient.getQuickbooks();
-    const bill = buildBillPayload(data);
+    const quickbooks = await QuickbooksClient.getInstance();
 
-    const duplicateCheck = await new Promise<ToolResponse<any[]>>((resolve) => {
-      (quickbooks as any).findBills({ DocNumber: data.doc_number }, (err: any, result: any) => {
-        if (err) {
-          resolve({ result: null, isError: true, error: formatError(err) });
-        } else {
-          resolve({ result: extractBills(result), isError: false, error: null });
-        }
+    const supplierBill = isSupplierBill(data);
+    const bill = supplierBill ? buildBillPayload(data) : data;
+    if (supplierBill) {
+      const duplicateCheck = await new Promise<ToolResponse<any[]>>((resolve) => {
+        (quickbooks as any).findBills({ DocNumber: data.doc_number }, (err: any, result: any) => {
+          if (err) {
+            resolve({ result: null, isError: true, error: formatError(err) });
+          } else {
+            resolve({ result: extractBills(result), isError: false, error: null });
+          }
+        });
       });
-    });
 
-    if (duplicateCheck.isError) {
-      return {
-        result: null,
-        isError: true,
-        error: `Unable to check duplicate bill number ${data.doc_number}: ${duplicateCheck.error}`,
-      };
+      if (duplicateCheck.isError) {
+        return {
+          result: null,
+          isError: true,
+          error: `Unable to check duplicate bill number ${data.doc_number}: ${duplicateCheck.error}`,
+        };
+      }
+
+      if ((duplicateCheck.result || []).length > 0) {
+        return {
+          result: null,
+          isError: true,
+          error: `Bill number ${data.doc_number} already exists`,
+        };
+      }
     }
 
-    if ((duplicateCheck.result || []).length > 0) {
-      return {
-        result: null,
-        isError: true,
-        error: `Bill number ${data.doc_number} already exists`,
-      };
-    }
+    // Auto-nest flat line items into QBO's expected nested structure.
+    // If caller sends AccountRef at line level (legacy shape), move it under AccountBasedExpenseLineDetail.
+    const reshapedBill = {
+      ...bill,
+      Line: (bill.Line || []).map((line: any) => {
+        if (line.AccountBasedExpenseLineDetail || line.ItemBasedExpenseLineDetail) {
+          return line; // already properly structured
+        }
+        if (line.AccountRef) {
+          const { AccountRef, ...rest } = line;
+          return {
+            ...rest,
+            AccountBasedExpenseLineDetail: { AccountRef },
+          };
+        }
+        return line;
+      }),
+    };
 
     return new Promise((resolve) => {
-      quickbooks.createBill(bill, (err: any, createdBill: any) => {
+      quickbooks.createBill(reshapedBill, (err: any, createdBill: any) => {
         if (err) {
           resolve({
             result: null,

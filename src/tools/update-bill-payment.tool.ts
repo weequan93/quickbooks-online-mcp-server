@@ -2,20 +2,22 @@ import { updateQuickbooksBillPayment } from "../handlers/update-quickbooks-bill-
 import { ToolDefinition } from "../types/tool-definition.js";
 import { z } from "zod";
 
-// Define the tool metadata
 const toolName = "update_bill_payment";
-const toolDescription = "Update a bill payment in QuickBooks Online. Prefer a structured object; JSON strings are parsed for recovery.";
+const toolDescription =
+  "Updates a bill payment in QuickBooks Online. Changes only the fields you send in `patch`; other fields are kept. Also accepts a billPayment object or JSON string with Id. A `Line` array replaces all lines. Nested objects (e.g. BillAddr, ShipAddr, PrimaryEmailAddr) replace the whole object — send all of its sub-fields.";
 
-// Define the expected input schema for updating a bill payment
 const toolSchema = z.object({
-  billPayment: z.union([z.record(z.any()), z.string().min(1)]),
+  bill_payment_id: z.string().min(1).optional(),
+  patch: z.record(z.any()).optional(),
+  billPayment: z.union([z.record(z.any()), z.string().min(1)]).optional(),
+}).refine(data => data.billPayment !== undefined
+  ? data.bill_payment_id === undefined && data.patch === undefined
+  : data.bill_payment_id !== undefined && data.patch !== undefined, {
+  message: "Provide either bill_payment_id and patch, or billPayment with Id",
 });
 
-type ToolParams = z.infer<typeof toolSchema>;
-
-// Define the tool handler
-const toolHandler = async (args: any) => {
-  const response = await updateQuickbooksBillPayment(args.params.billPayment);
+const toolHandler = async ({ params }: any) => {
+  const response = await updateQuickbooksBillPayment(params.billPayment ?? params);
 
   if (response.isError) {
     return {
