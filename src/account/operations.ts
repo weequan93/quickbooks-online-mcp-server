@@ -95,7 +95,7 @@ const selection = z.object({
   selectedMatches: z.object({
     matchedTxns: z.array(z.object({
       paymentAmount: z.string().regex(/^-?\d+\.\d{2}$/).optional(),
-    }).passthrough()).length(1),
+    }).passthrough()).min(1),
   }).passthrough().optional(),
 }).passthrough();
 export const acceptParams = z.object({

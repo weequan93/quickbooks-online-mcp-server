@@ -206,8 +206,10 @@ Pass the JSON object to send under `params.request` and omit saved evidence. Onl
 | Tool | POST path relative to the configured base | Body |
 |---|---|---|
 | `account_batch_accept_transactions` | `batchAcceptTransactions?acceptOnly=true` | `txnList.olbTxns` containing 1–20 rows |
-| `account_accept_transactions` | `acceptTransactions` | `olbTxns` containing a single bank row and at most one selected receipt |
+| `account_accept_transactions` | `acceptTransactions` | Exactly one bank row in `olbTxns`. When supplied, `selectedMatches.matchedTxns` must contain one or more transactions. |
 | `account_sales_receipt` | `salesreceipt?operation=update` | `sparse: true` and `DepositToAccountRef.value`, optionally `Id` and `SyncToken`. Only the deposit destination can change. |
+
+For a grouped match, put all selected transactions in `params.request.olbTxns[0].selectedMatches.matchedTxns`. The server submits the group in one POST. For example, a $500 bank row can have three entries with `paymentAmount` values of `"150.00"`, `"200.00"`, and `"150.00"`. The configured service determines which transaction types can be combined and which identifiers each entry requires.
 
 Each POST requires interactive MCP approval (elicitation). Review the exact destination and JSON body before approving. Receipt changes require separate approval. Declining, cancelling or using a client without elicitation prevents the request.
 

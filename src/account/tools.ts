@@ -98,11 +98,11 @@ export function registerAccountTools(server: McpServer, config?: AccountConfig, 
     "Inspect a saved batch of matches or categorizations under params.request or params.response.",
     batchParams, inspectBatch);
   writeTool("account_accept_transactions", "acceptTransactions",
-    "Match one bank row to one receipt. Supplying a saved response only inspects it. Verify the intended link in Accepted and the row's disappearance from Pending.",
-    "Inspect one bank row and receipt selection under params.request or a saved params.response.",
+    "Match one bank row to one or more transactions in selectedMatches.matchedTxns. Supplying a saved response only inspects it. Verify every allocation in Accepted and the row's disappearance from Pending.",
+    "Inspect one bank row and its selected transactions under params.request or a saved params.response.",
     acceptParams, inspectSelection);
   writeTool("account_sales_receipt", "salesreceipt",
-    "Correct only a receipt's deposit account with separate approval. Supplying receiptRead only compares the accounts. Use the accounting connector for Management.",
+    "Correct only a receipt's deposit account with separate approval. Supplying receiptRead only compares the accounts.",
     "Compare the deposit accounts in params.request and a saved params.receiptRead.",
     receiptParams, inspectReceipt);
 }

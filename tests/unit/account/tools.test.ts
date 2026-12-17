@@ -303,8 +303,8 @@ describe("historical reconciliation tools", () => {
       [list, { pages: [{ payload: page }] }], [find, { ...lookupInput, lowDate: "2031-01-01" }],
       [batch, selectionEvidence], [batch, {}], [single, { request: batchEvidence.request }], [single, {}],
       [batch, { request: { txnList: { olbTxns: Array(21).fill({ acceptType: "ADD" }) } } }],
-      [single, { request: { olbTxns: [{ selectedMatches: { matchedTxns: [{}, {}] } }] } }],
-      [single, { request: { olbTxns: [{ selectedMatches: { matchedTxns: [{ paymentAmount: "42.5" }] } }] } }],
+      [single, { request: { olbTxns: [{ selectedMatches: { matchedTxns: [] } }] } }],
+      [single, { request: { olbTxns: [{ selectedMatches: { matchedTxns: [{ paymentAmount: "1.00" }, { paymentAmount: "42.5" }] } }] } }],
       [receipt, { ...correctionEvidence, execution: { mode: "apply" } }],
     ] as const;
     for (const [name, params] of bad) await expect(call(name, params)).resolves.toMatchObject({ isError: true, text: expect.stringContaining("Invalid arguments") });
@@ -392,10 +392,23 @@ describe("independent account service writes", () => {
       selectedMatches: { matchedTxns: [{ paymentAmount: "42.50", record: "test-A", version: 0 }] },
     }],
   };
+  const groupedRequest = {
+    olbTxns: [{
+      acceptType: "MATCH", id: "test-row", amount: 500,
+      selectedMatches: {
+        matchedTxns: [
+          { record: "test-A", type: "SalesReceipt", paymentAmount: "150.00" },
+          { record: "test-B", type: "SalesReceipt", paymentAmount: "200.00" },
+          { record: "test-C", type: "Deposit", paymentAmount: "150.00" },
+        ],
+      },
+    }],
+  };
   const receiptRequest = { ...correctionEvidence.request, Id: "test-A", SyncToken: "0" };
   const operations = [
     [batch, "batchAcceptTransactions?acceptOnly=true", batchRequest],
     [single, "acceptTransactions", singleRequest],
+    [single, "acceptTransactions", groupedRequest],
     [receipt, "salesreceipt?operation=update", receiptRequest],
   ] as const;
 
@@ -448,6 +461,8 @@ describe("independent account service writes", () => {
 
   it("inspects supplied evidence without prompting or resubmitting even when connected", async () => {
     await connect(false, service, "accept");
+    expect(await resultData(single, { request: groupedRequest, response: { success: true } }))
+      .toMatchObject({ submitted: false, observedSelection: groupedRequest.olbTxns[0] });
     for (const [name, params] of [
       [batch, batchEvidence], [single, { ...selectionEvidence, response: { success: true } }],
       [single, { response: {} }], [receipt, correctionEvidence],
