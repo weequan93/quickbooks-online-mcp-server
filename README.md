@@ -169,7 +169,7 @@ The `pages`, `request`, `response` and `receiptRead` wrappers are MCP inputs onl
 
 ### Configure the account service
 
-For a separately authorized service, copy [`.env.account.example`](.env.account.example) to `.env.account` beside `package.json`. Set the exact base path and quoted service headers. Alternatively supply both values together in the MCP host environment, which takes precedence. Keep account service settings separate from the QuickBooks `.env` file.
+For a separately authorized service, create `.env.account` beside `package.json`. Set the exact base path and quoted service headers. Alternatively supply the settings together in the MCP host environment, which takes precedence. Keep account service settings separate from the QuickBooks `.env` file.
 
 ```dotenv
 ACCOUNT_API_BASE_URL=https://your-service.example.invalid/account
@@ -189,14 +189,27 @@ ACCOUNT_API_HEADERS = '''
 
 Set `ACCOUNT_API_BASE_URL` to the service's base path without credentials, a query, or a fragment. For example, the base above resolves to `https://your-service.example.invalid/account/getTransactions` for a feed request. Supply query values through the tool parameters. The server encodes them when it builds the request.
 
-The header parser reads all quoted `-H` and `--header` entries, including lines joined with trailing backslashes. Malformed entries, duplicate names (case-insensitive), and reserved headers such as `Cookie` or `Host` leave the account tools offline. The `[QBO]` request logs show the operation and header names without their values.
+The header parser reads all quoted `-H` and `--header` entries, including lines joined with trailing backslashes. Malformed entries, duplicate names (case-insensitive), and reserved headers such as `Cookie` or `Host` leave the account tools offline.
 
 For an independent service that uses a numeric passkey, add `-b 'x-pass-key:00123'` on its own line inside the same header block. The MCP sends `Passkey: x-pass-key:00123` on reads and approved writes. This custom flag preserves the prefix and leading zeros. Only one `Passkey` header is allowed, including any supplied with `-H`.
 
 
+### Separate Sales Receipt route
+
+If the service exposes banking and accounting under different paths, set both bases in the same profile as `ACCOUNT_API_HEADERS`. This example uses a fictional service and company.
+
+```dotenv
+ACCOUNT_API_BASE_URL=https://service.example.invalid/api/neo/v1/company/123/olb/ng/
+ACCOUNT_SALES_RECEIPT_BASE_URL=https://service.example.invalid/api/v3/company/123/
+```
+
+The four banking operations use `ACCOUNT_API_BASE_URL`. Only `account_sales_receipt` uses `ACCOUNT_SALES_RECEIPT_BASE_URL`, appending `salesreceipt?operation=update`. Both routes share service headers, so the scheme, host and port must match. If the banking path includes `/company/<id>/`, the receipt path must include the same company ID. For a gateway that serves all five operations under one base, omit the receipt setting. The client blocks receipt writes to an `/olb/ng/` path before requesting approval.
+
+Restart the MCP server after editing settings. Check the resolved POST URL in the approval prompt. If a previous attempt returned HTTP 500, read the receipt again in the intended company and check the deposit account and current sync token before considering another write.
+
 ### Troubleshoot offline tools
 
-If either account setting is supplied by the MCP host, the server uses that environment for both values and ignores `.env.account`. Check the active server's environment in the project's `.codex/config.toml` when troubleshooting Codex. To switch to `.env.account`, remove both overrides from that profile and restart the server.
+If the MCP host supplies any account setting, the server uses that environment for all account settings and ignores `.env.account`. Check the active server's environment in the project's `.codex/config.toml` when troubleshooting Codex. To switch to `.env.account`, remove all account overrides from that profile and restart the server.
 
 
 ### Approved POST requests

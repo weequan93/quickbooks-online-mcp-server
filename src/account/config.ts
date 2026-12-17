@@ -4,6 +4,7 @@ import dotenv from "dotenv";
 
 export interface AccountConfig {
   baseUrl: URL;
+  receiptBaseUrl?: URL;
   headers: Headers;
 }
 
@@ -54,13 +55,8 @@ export function parseAccountHeaders(input: string): Headers {
   return headers;
 }
 
-export function accountConfig(env: NodeJS.ProcessEnv): AccountConfig | undefined {
-  const base = env.ACCOUNT_API_BASE_URL?.trim();
-  const block = env.ACCOUNT_API_HEADERS?.trim();
-
-  if (!base && !block) return undefined;
-  if (!base || !block) throw new AccountConfigError("Set both ACCOUNT_API_BASE_URL and ACCOUNT_API_HEADERS.");
-  const invalid = new AccountConfigError("Set ACCOUNT_API_BASE_URL to an HTTPS base URL without credentials, query or fragment.");
+function serviceBase(base: string, setting: string): URL {
+  const invalid = new AccountConfigError(`Set ${setting} to an HTTPS base URL without credentials, query or fragment.`);
   let baseUrl: URL;
   try {
     baseUrl = new URL(base);
@@ -69,15 +65,36 @@ export function accountConfig(env: NodeJS.ProcessEnv): AccountConfig | undefined
   }
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(baseUrl.hostname);
   if ((baseUrl.protocol !== "https:" && !(local && baseUrl.protocol === "http:")) ||
-    baseUrl.username || baseUrl.password || baseUrl.search || baseUrl.hash) throw invalid;
+    baseUrl.username || baseUrl.password || baseUrl.href.includes("?") || baseUrl.href.includes("#")) throw invalid;
   checkAccountService(baseUrl);
   if (!baseUrl.pathname.endsWith("/")) baseUrl.pathname += "/";
-  return { baseUrl, headers: parseAccountHeaders(block) };
+  return baseUrl;
+}
+
+export function accountConfig(env: NodeJS.ProcessEnv): AccountConfig | undefined {
+  const base = env.ACCOUNT_API_BASE_URL?.trim();
+  const receipt = env.ACCOUNT_SALES_RECEIPT_BASE_URL?.trim();
+  const block = env.ACCOUNT_API_HEADERS?.trim();
+  if (!base && !block && !receipt) return undefined;
+  if (!base || !block) throw new AccountConfigError("Set both ACCOUNT_API_BASE_URL and ACCOUNT_API_HEADERS.");
+  const baseUrl = serviceBase(base, "ACCOUNT_API_BASE_URL");
+  const receiptBaseUrl = receipt ? serviceBase(receipt, "ACCOUNT_SALES_RECEIPT_BASE_URL") : undefined;
+  if (receiptBaseUrl) {
+    // The two routes share service credentials and must target the same company.
+    const company = /\/company\/([^/]+)\//i.exec(baseUrl.pathname)?.[1];
+    if (receiptBaseUrl.origin !== baseUrl.origin ||
+      (company && /\/company\/([^/]+)\//i.exec(receiptBaseUrl.pathname)?.[1] !== company)) {
+      throw new AccountConfigError("ACCOUNT_SALES_RECEIPT_BASE_URL must use the same origin and company as ACCOUNT_API_BASE_URL.");
+    }
+  }
+  return { baseUrl, receiptBaseUrl, headers: parseAccountHeaders(block) };
 }
 
 export function loadAccountConfig(): AccountConfig | undefined {
   // Keep the destination and credentials together when switching profiles.
-  if (process.env.ACCOUNT_API_BASE_URL || process.env.ACCOUNT_API_HEADERS) return accountConfig(process.env);
+  if (process.env.ACCOUNT_API_BASE_URL || process.env.ACCOUNT_API_HEADERS || process.env.ACCOUNT_SALES_RECEIPT_BASE_URL) {
+    return accountConfig(process.env);
+  }
 
   const path = fileURLToPath(new URL("../../.env.account", import.meta.url));
   const file = dotenv.config({ path, processEnv: {} });

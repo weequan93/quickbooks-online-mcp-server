@@ -405,6 +405,50 @@ describe("independent account service writes", () => {
     }],
   };
   const receiptRequest = { ...correctionEvidence.request, Id: "test-A", SyncToken: "0" };
+  const bankingSettings = {
+    ACCOUNT_API_BASE_URL: "https://service.example/api/neo/v1/company/123/olb/ng",
+    ACCOUNT_API_HEADERS: "-H 'api-key: test-key'",
+  };
+
+  it("keeps bank requests on the feed route and approves only the separate receipt URL", async () => {
+    const config = accountConfig({
+      ...bankingSettings,
+      ACCOUNT_SALES_RECEIPT_BASE_URL: "https://service.example/api/v3/company/123",
+    })!;
+    await connect(false, config, "accept");
+    responses.push(Response.json(page), Response.json(lookup), Response.json({}), Response.json({}),
+      Response.json({ message: "service error" }, { status: 500 }));
+    await resultData(list, { ...feedInput, allPages: false });
+    await resultData(find, lookupInput);
+    await resultData(single, { request: singleRequest });
+    await resultData(batch, { request: batchRequest });
+    const result = await call(receipt, { request: receiptRequest });
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toEqual({ status: 500, body: { message: "service error" } });
+    expect(requests.map(r => r.url.split("?")[0])).toEqual([
+      ...["getTransactions", "advancedMatchDetails", "acceptTransactions", "batchAcceptTransactions"]
+        .map(path => bankingSettings.ACCOUNT_API_BASE_URL + "/" + path),
+      "https://service.example/api/v3/company/123/salesreceipt",
+    ]);
+    const sent = requests[4];
+    expect(sent.url).toBe("https://service.example/api/v3/company/123/salesreceipt?operation=update");
+    expect(prompts[2]).toContain("POST " + sent.url);
+    expect(await sent.json()).toEqual(receiptRequest);
+  });
+
+  it.each([undefined, bankingSettings.ACCOUNT_API_BASE_URL])(
+    "blocks a receipt POST to a banking path before approval, while keeping inspection available %#",
+    async receiptBase => {
+      const config = accountConfig({ ...bankingSettings, ACCOUNT_SALES_RECEIPT_BASE_URL: receiptBase })!;
+      await connect(false, config, "accept");
+      expect(await resultData(receipt, correctionEvidence)).toMatchObject({ submitted: false });
+      expect(await call(receipt, { request: receiptRequest })).toMatchObject({
+        isError: true, text: expect.stringContaining("ACCOUNT_SALES_RECEIPT_BASE_URL"),
+      });
+      expect(prompts).toHaveLength(0);
+      expect(requests).toHaveLength(0);
+    });
+
   const operations = [
     [batch, "batchAcceptTransactions?acceptOnly=true", batchRequest],
     [single, "acceptTransactions", singleRequest],

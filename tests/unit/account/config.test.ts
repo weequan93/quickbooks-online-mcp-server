@@ -50,6 +50,31 @@ describe("account service settings", () => {
     expect(config?.baseUrl.href).toBe("https://service.example/api/");
   });
 
+  it.each([
+    "https://elsewhere.example/api/v3/company/123",
+    "https://service.example:444/api/v3/company/123",
+    "https://service.example/api/v3/company/456",
+    "https://service.example/api/v3/",
+    "https://service.example/api/v3/company/123?key=test",
+    "https://user:pass@service.example/api/v3/company/123",
+    "bad",
+  ])("rejects an unsafe or mismatched receipt destination %#", receipt => {
+    expect(() => accountConfig({
+      ACCOUNT_API_BASE_URL: "https://service.example/api/neo/v1/company/123/olb/ng/",
+      ACCOUNT_SALES_RECEIPT_BASE_URL: receipt,
+      ACCOUNT_API_HEADERS: "-H 'api-key: test'",
+    })).toThrow(/ACCOUNT_SALES_RECEIPT_BASE_URL/);
+  });
+
+  it("supports separate paths on a service without company IDs in the URLs", () => {
+    const config = accountConfig({
+      ACCOUNT_API_BASE_URL: "https://service.example/banking",
+      ACCOUNT_SALES_RECEIPT_BASE_URL: "https://service.example/accounting",
+      ACCOUNT_API_HEADERS: "-H 'api-key: test'",
+    });
+    expect(config?.receiptBaseUrl?.href).toBe("https://service.example/accounting/");
+  });
+
   it("uses host settings as a pair without mixing in local credentials", () => {
     const load = jest.spyOn(dotenv, "config");
     jest.replaceProperty(process, "env", {
@@ -58,6 +83,9 @@ describe("account service settings", () => {
     });
     expect(loadAccountConfig()?.baseUrl.href).toBe("http://127.0.0.1:8080/");
     delete process.env.ACCOUNT_API_BASE_URL;
+    expect(loadAccountConfig).toThrow(/both/);
+    delete process.env.ACCOUNT_API_HEADERS;
+    process.env.ACCOUNT_SALES_RECEIPT_BASE_URL = "https://service.example/accounting";
     expect(loadAccountConfig).toThrow(/both/);
     expect(load).not.toHaveBeenCalled();
   });

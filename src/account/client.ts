@@ -67,7 +67,11 @@ export async function postToAccountService(
   approve: (summary: string) => Promise<void>,
   signal: AbortSignal,
 ) {
-  const url = new URL(writePaths[operation], config.baseUrl);
+  const base = operation === "salesreceipt" ? config.receiptBaseUrl ?? config.baseUrl : config.baseUrl;
+  if (operation === "salesreceipt" && /\/olb\/ng(?:\/|$)/i.test(base.pathname)) {
+    throw new Error("Cannot post a Sales Receipt to a banking path. Set ACCOUNT_SALES_RECEIPT_BASE_URL to the accounting service base.");
+  }
+  const url = new URL(writePaths[operation], base);
   checkAccountService(url);
   const headers = new Headers(config.headers);
   headers.delete("x-range");
